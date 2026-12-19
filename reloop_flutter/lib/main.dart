@@ -290,7 +290,7 @@ class _ExchangeState extends State<Exchange> {
                                       .join('; ');
                               desc.text = result['description'];
                               msg = known
-                                  ? 'NVIDIA suggestions filled in. Check all fields.'
+                                  ? "${result['source'] ?? 'NVIDIA'} suggestion. Verify material and fill in any missing details."
                                   : 'Material uncertain. Select the correct category.';
                             } on FormatException catch (e) {
                               msg = e.message;
@@ -302,7 +302,7 @@ class _ExchangeState extends State<Exchange> {
                           },
                   ),
                   const Text(
-                    'Scan sends this photo to NVIDIA via ReLoop. Avoid personal information. Review the suggestions before posting.',
+                    'ReLoop sends your photo to NVIDIA. If unavailable, a backup classifier estimates material only. Avoid personal information.',
                   ),
                   if (msg.isNotEmpty)
                     Text(msg, style: const TextStyle(color: forest)),

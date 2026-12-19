@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'fallback.dart';
 import 'dart:io';
 import 'dart:math';
 import 'package:bcrypt/bcrypt.dart';
@@ -337,8 +338,7 @@ J apply(J s, String action, J p) {
 
 Future<J> scan(J p) async {
   final key = Platform.environment['NVIDIA_API_KEY'];
-  if (key == null || key.isEmpty)
-    reject('Scanner offline. Choose the material manually.');
+
   final token = hash(text(p, 'token'));
   final auth = await pool.execute(
     Sql.named(
@@ -369,6 +369,7 @@ Future<J> scan(J p) async {
       scans[token] != null && now.difference(scans[token]!).inSeconds < 5)
     reject('Please wait before scanning again.');
   scans[token] = now;
+  if (key == null || key.isEmpty) return classify(bytes);
   final body = jsonEncode({
     'model': 'nvidia/nemotron-3.5-super-vl-120b-a12b',
     'messages': [
@@ -424,7 +425,7 @@ Future<J> scan(J p) async {
   } finally {
     client.close();
   }
-  reject('NVIDIA scan unavailable. Enter the listing manually or retry later.');
+  return classify(bytes);
 }
 
 final scans = <String, DateTime>{};
