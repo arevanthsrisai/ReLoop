@@ -60,13 +60,14 @@ extension _Circularity on _ExchangeState {
     final next = await send('snapshot', {
       'cityDemo': target,
       'demo': false,
-      'live': false,
+      'live': target ? false : live,
     });
     if (target && next['cityDemo'] != true) {
       throw const FormatException('Hyderabad demo is unavailable.');
     }
+    if (!target) examples = state;
     state = next;
-    demo = live = false;
+    demo = false;
     resetFilters();
   });
 

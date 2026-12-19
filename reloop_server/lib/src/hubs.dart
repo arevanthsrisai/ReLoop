@@ -10,7 +10,7 @@ String _future(J p, String key, DateTime now) {
   return d.toIso8601String();
 }
 
-int _cost(J p, String k, int fallback, {int low = 0, int high = 1000000}) {
+int _cost(J p, String k, int? fallback, {int low = 0, int high = 1000000}) {
   final n = p[k] ?? fallback;
   if (n is! int || n < low || n > high) reject('Check $k');
   return n;
@@ -54,7 +54,7 @@ J _hubView(J hub, List lots, List demands, List orders, DateTime now) {
     'buyers': buyers.length,
     'viable':
         kg >= hub['target'] &&
-        value > hub['handlingCost'] &&
+        (hub['handlingCost'] == 0 || value > hub['handlingCost']) &&
         buyers.isNotEmpty &&
         DateTime.parse(hub['scheduledAt']).isAfter(now),
   };

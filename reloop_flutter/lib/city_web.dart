@@ -7,3 +7,23 @@ void openCity(String city) {
   });
   web.window.open(url.toString(), '_blank', 'noopener,noreferrer');
 }
+
+String readSession() {
+  try {
+    return web.window.sessionStorage.getItem('reloop.tab') ?? '';
+  } catch (_) {
+    return '';
+  }
+}
+
+void storeSession(String value) {
+  try {
+    if (value.isEmpty) {
+      web.window.sessionStorage.removeItem('reloop.tab');
+    } else {
+      web.window.sessionStorage.setItem('reloop.tab', value);
+    }
+  } catch (_) {
+    /* Storage may be disabled. Keep the in-memory session. */
+  }
+}

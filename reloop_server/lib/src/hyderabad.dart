@@ -68,6 +68,13 @@ void seedHyderabad(J s, int uid, int scope) {
       'demo': true,
       'owner': actors[actor],
       'name': 'DEMO • ${names[actor]}',
+      'sellerRole': switch (actor) {
+        'industry' => 'Manufacturer',
+        'recycler' => 'Recycler',
+        'collector' => 'Collector',
+        'transport' => 'Transporter',
+        _ => 'Household',
+      },
       'location': location,
       ...values,
     };
@@ -139,6 +146,28 @@ void seedHyderabad(J s, int uid, int scope) {
 
   const gate = 'Kukatpally • Gate 2 dry waste hub';
   const shed = 'Moosapet • Ward sorting shed';
+  if (!shared) {
+    final cuts = lot(
+      'industry',
+      'Steel',
+      48,
+      31,
+      'Sorted',
+      'Steel sheet offcuts',
+      'Deburred mild steel from a shelving workshop.',
+    );
+    cuts['location'] = works;
+    need(
+      'recycler',
+      'Steel',
+      48,
+      39,
+      'Sorted',
+      'Recycle',
+      'Clean offcuts for a consolidated metal recovery run.',
+    );
+    trip('transport', yard, 80, 175, 7)['origin'] = works;
+  }
   final jugs = lot(
     'host',
     'HDPE',

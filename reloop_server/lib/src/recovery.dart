@@ -37,7 +37,7 @@ num _priority(J lot, J d) {
   final preferred = _plan(d, lot);
   final fit = preferred == route ? 0 : 1;
   final grade = _grade(lot);
-  final price = lot['price'] / d['price'];
+  final price = d['price'] == 0 ? 0 : lot['price'] / d['price'];
   return fit * 0.4 +
       _methods.indexOf(route) * 0.10 +
       (3 - grade) * 0.06 +

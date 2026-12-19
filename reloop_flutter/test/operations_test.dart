@@ -33,11 +33,11 @@ void main() {
     calls = [];
     await launch(t, width, (a, d) async {
       calls.add((a, d));
-      if (a == 'register') return {'token': 'test'};
+      if (a == 'login') return {'token': 'test'};
       if (a == 'match') return data['preview'] ?? preview;
       return {...snapshot(role), ...data, if (a == 'markRead') 'unread': 0};
     });
-    await tapLabel(t, 'Create account');
+    await tapLabel(t, 'Sign in');
   }
 
   Future<void> showOrder(WidgetTester t, J o, {J data = const {}}) async {
@@ -310,7 +310,8 @@ void main() {
       await fill(t, 'Deadline', future);
       await tapLabel(t, 'Publish');
       expect(calls.last.$2['deadline'], stamp);
-      await tapLabel(t, 'New trip');
+      await tapLabel(t, 'Trips');
+      await tapLabel(t, 'Offer transport');
       await fill(t, 'Capacity (kg)', '50');
       await fill(t, 'Transport quote (₹)', '100');
       await fill(t, 'Estimated detour (km)', '5');

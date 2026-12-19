@@ -63,6 +63,13 @@ int amount(J p, String k) {
   return n;
 }
 
+// Supply terms also bind edits and negotiations. Old lots are ordinary sales.
+int _lotPrice(J p, String intent) => switch (intent) {
+  'Donate' => _cost(p, 'price', 0, high: 0),
+  'Collect' => _cost(p, 'price', null),
+  _ => amount(p, 'price'),
+};
+
 String material(J p) {
   final m = text(p, 'material');
   if (!materials.contains(m)) reject('Select a material');
@@ -248,6 +255,8 @@ J apply(J s, String action, J p) {
   final scope = _scopeFor(user, p, s);
   if (city && action == 'snapshot') seedHyderabad(s, uid, scope);
   final canBuy = [
+    'Household',
+    'Commercial',
     'Industry',
     'Recycler',
     'Manufacturer',
@@ -295,6 +304,8 @@ J apply(J s, String action, J p) {
                   .contains('hyderabad'))
         'region': 'HYD',
       ...data,
+      if (k == 'supplies' || k == 'demands' || k == 'trips')
+        'sellerRole': user['role'],
     };
     s[k].add(v);
     return v;
@@ -429,6 +440,64 @@ J apply(J s, String action, J p) {
       o['status'] = 'Expired';
   }
   final custody = operate(s, action, p, scope, uid, demo, now);
+  // A carrier claim, like an agreed offer, has no demand or trip to restore.
+  void reservePickup(J x, {J? offer}) {
+    final buyer = offer == null ? uid : offer['owner'];
+    final kg = offer == null ? x['kg'] : offer['kg'];
+    x['kg'] -= kg;
+    invalidate(x['id']);
+    add('orders', {
+      'owner': buyer,
+      'buyerId': buyer,
+      'carrier': buyer,
+      if (offer != null) ...{
+        'name': offer['name'],
+        'location': offer['location'],
+        'offerId': offer['id'],
+      },
+      'acceptedAt': now.toIso8601String(),
+      'plannedMethod': _route(x),
+      'trip': 'Buyer pickup',
+      'tripId': -1,
+      'material': x['material'],
+      'kg': kg,
+      'cost': offer == null ? 0 : offer['cost'] ?? 180,
+      'solo': 180,
+      'status': 'Accepted',
+      if (!demo && !judging) 'secureHandoff': true,
+      if (!demo)
+        'expiresAt': now.add(const Duration(hours: 24)).toIso8601String(),
+      'updated': now.toIso8601String(),
+      'parts': [
+        {
+          'id': x['id'],
+          'owner': x['owner'],
+          'name': x['name'],
+          'location': x['location'],
+          'kg': kg,
+          'price': offer == null ? 0 : offer['price'],
+          'intent': x['intent'] ?? 'Sell',
+          'quality': x['quality'] ?? 'Mixed',
+          'condition': x['visibleCondition'] ?? 'Not assessed',
+        },
+      ],
+    });
+  }
+
+  if (action == 'claimPickup') {
+    if (!city && !canDrive) reject('Requires a carrier account');
+    final x = getRow('supplies', p['id']);
+    if ((!city && x['owner'] == uid) ||
+        x['intent'] != 'Collect' ||
+        x['price'] != 0 ||
+        x['kg'] <= 0 ||
+        x['closed'] == true ||
+        x['hubId'] != null ||
+        x['round'] != null ||
+        x['guided'] == true)
+      reject('Choose an available free collection request');
+    reservePickup(x);
+  }
   if (action == 'bid') {
     require('Industry');
     final x = getRow('supplies', p['supplyId']);
@@ -446,8 +515,8 @@ J apply(J s, String action, J p) {
       'title': x['listingTitle'] ?? x['material'],
       'material': x['material'],
       'kg': kg,
-      'price': amount(p, 'price'),
-      'cost': amount(p, 'cost'),
+      'price': _lotPrice(p, x['intent'] ?? 'Sell'),
+      'cost': _cost(p, 'cost', null),
       'status': 'Pending',
       'expiresAt': now.add(const Duration(days: 3)).toIso8601String(),
     });
@@ -463,50 +532,19 @@ J apply(J s, String action, J p) {
       reject('Offer unavailable');
     if (action == 'counter') {
       if (responding) reject('Accept or decline this counteroffer');
+      final price = _lotPrice(p, x['intent'] ?? 'Sell');
       o['initialPrice'] = o['price'];
-      o['price'] = amount(p, 'price');
+      o['price'] = price;
       o['status'] = 'Countered';
     } else if (action == 'decideOffer') {
       if (p['shortlist'] is! bool || responding && p['shortlist'])
         reject('Choose a valid response');
       o['status'] = p['shortlist'] ? 'Shortlisted' : 'Declined';
     } else {
+      if (x['intent'] == 'Donate' && o['price'] != 0)
+        reject('Donations must be free');
       o['status'] = 'Agreed';
-      x['kg'] -= o['kg'];
-      invalidate(x['id']);
-      add('orders', {
-        'owner': o['owner'],
-        'buyerId': o['owner'],
-        'name': o['name'],
-        'carrier': o['owner'],
-        'offerId': o['id'],
-        'acceptedAt': now.toIso8601String(),
-        'plannedMethod': _route(x),
-        'trip': 'Buyer pickup',
-        'tripId': -1,
-        'material': x['material'],
-        'kg': o['kg'],
-        'cost': o['cost'] ?? 180,
-        'solo': 180,
-        'location': o['location'],
-        'status': 'Accepted',
-        if (!demo && !judging) 'secureHandoff': true,
-        if (!demo)
-          'expiresAt': now.add(const Duration(hours: 24)).toIso8601String(),
-        'updated': now.toIso8601String(),
-        'parts': [
-          {
-            'id': x['id'],
-            'owner': x['owner'],
-            'name': x['name'],
-            'location': x['location'],
-            'kg': o['kg'],
-            'price': o['price'],
-            'quality': x['quality'] ?? 'Mixed',
-            'condition': x['visibleCondition'] ?? 'Not assessed',
-          },
-        ],
-      });
+      reservePickup(x, offer: o);
     }
   }
   if (action == 'logout') {
@@ -638,7 +676,11 @@ J apply(J s, String action, J p) {
         final kg = amount(p, 'kg');
         if (kg > x['kg'])
           reject('Refresh the available weight. Post extra stock separately.');
-        x.addAll({'price': amount(p, 'price'), 'kg': kg, 'originalKg': kg});
+        x.addAll({
+          'price': _lotPrice(p, x['intent'] ?? 'Sell'),
+          'kg': kg,
+          'originalKg': kg,
+        });
       }
       if (kind == 'supplies') invalidate(x['id']);
     }
@@ -651,12 +693,17 @@ J apply(J s, String action, J p) {
     if (description is! String || description.length > 240)
       reject('Use up to 240 characters');
     if (action == 'demand') require('Industry');
+    final intent = action == 'supply'
+        ? _choice(p, 'intent', const ['Sell', 'Donate', 'Collect'], 'Sell')
+        : null;
+    if (intent == 'Collect' && p['deliveryCost'] != null)
+      reject('Collection requests require pickup, not seller delivery');
     if (p['localOnly'] != null && p['localOnly'] is! bool)
       reject('Check local requirement');
     add(action == 'supply' ? 'supplies' : 'demands', {
       'kg': amount(p, 'kg'),
       'material': material(p),
-      'price': amount(p, 'price'),
+      'price': intent == null ? _cost(p, 'price', null) : _lotPrice(p, intent),
       'location': text(p, 'location'),
       'originalKg': amount(p, 'kg'),
       if (action == 'demand') ...{
@@ -666,13 +713,19 @@ J apply(J s, String action, J p) {
         'localOnly': p['localOnly'] == true,
       },
       if (action == 'supply') ...{
+        'intent': intent,
         ...listingDetails(p),
         'quality': _choice(p, 'quality', _grades.sublist(1), 'Mixed'),
         'cadence': cadence,
         if (cadence != 'Once') 'nextDue': due(cadence),
         if (p['hub'] != null && p['hub'] != '') 'hub': text(p, 'hub'),
         if (p['deliveryCost'] != null)
-          'deliveryCost': amount(p, 'deliveryCost'),
+          'deliveryCost': _cost(
+            p,
+            'deliveryCost',
+            null,
+            high: intent == 'Donate' ? 0 : 1000000,
+          ),
       },
       'description': description,
     });
@@ -775,6 +828,8 @@ J apply(J s, String action, J p) {
         'id': x['id'],
         'owner': x['owner'],
         'price': x['price'],
+        if (x['intent'] == 'Donate' || x['intent'] == 'Collect')
+          'intent': x['intent'],
         'quality': x['quality'] ?? 'Mixed',
         'condition': x['visibleCondition'] ?? 'Not assessed',
         'reason':
@@ -801,6 +856,13 @@ J apply(J s, String action, J p) {
       assignedKg[id] = next;
     }
     final weight = (d['kg'] as int) - left;
+    // A separate paid trip must not turn a donation or pickup request into
+    // paid seller delivery. Independent carriers can still quote freight.
+    final pickupOnly = {
+      for (final part in parts)
+        if (part['intent'] == 'Donate' || part['intent'] == 'Collect')
+          part['owner'],
+    };
     final routes =
         rows('trips')
             .where(
@@ -808,6 +870,7 @@ J apply(J s, String action, J p) {
                   t['round'] == d['round'] &&
                   t['collectionId'] == d['collectionId'] &&
                   t['capacity'] >= weight &&
+                  !pickupOnly.contains(t['owner']) &&
                   (deadline == null ||
                       t['availableAt'] == null ||
                       t['availableAt'].compareTo(deadline) <= 0) &&
@@ -844,7 +907,7 @@ J apply(J s, String action, J p) {
       -1,
       'Buyer pickup',
       d['owner'],
-      p['tripId'] == -1 ? amount(p, 'pickupCost') : solo,
+      p['tripId'] == -1 ? _cost(p, 'pickupCost', null) : solo,
     );
     if (parts.length == 1 && candidates.first['deliveryCost'] != null) {
       direct(
@@ -874,7 +937,7 @@ J apply(J s, String action, J p) {
     for (final t in options) {
       final cost = t['cost'] as int;
       final owner = t['owner'];
-      final economic = (1 - (landedBase + cost) / budget).clamp(0, 1);
+      final economic = (1 - (landedBase + cost) / max(1, budget)).clamp(0, 1);
       final recovery = weight / d['kg'];
       final logistics =
           0.6 * solo / max(1, solo + cost) +
@@ -981,6 +1044,7 @@ J apply(J s, String action, J p) {
         'joinHub',
         'leaveHub',
         'markRead',
+        'claimPickup',
         'combine',
         'recover',
         'edit',
@@ -1011,6 +1075,10 @@ J apply(J s, String action, J p) {
   final readKey = 'read:$scope';
   if (action == 'markRead') user[readKey] = notices.map(hash).toList();
   final seen = (user[readKey] as List? ?? []).toSet();
+  final listings = [
+    for (final J x in rows('supplies'))
+      x['intent'] == null ? {...x, 'intent': 'Sell'} : x,
+  ];
   return {
     'hubs': hubs,
     'unread': notices.where((n) => !seen.contains(hash(n))).length,
@@ -1033,8 +1101,8 @@ J apply(J s, String action, J p) {
                 o['material'] ?? getRow('supplies', o['supplyId'])['material'],
           },
     ],
-    'history': rows('supplies').where((x) => x['owner'] == uid).toList(),
-    'supplies': rows('supplies').where((x) => x['kg'] > 0).toList(),
+    'history': listings.where((x) => x['owner'] == uid).toList(),
+    'supplies': listings.where((x) => x['kg'] > 0).toList(),
     'demands': rows('demands').where((x) => x['kg'] > 0).toList(),
     'trips': rows('trips').where((x) => x['capacity'] > 0).toList(),
     'orders': rows('orders')

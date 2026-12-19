@@ -7,21 +7,19 @@ import 'package:reloop_flutter/main.dart';
 import 'package:reloop_flutter/brand.dart';
 
 void main() {
-  testWidgets('All marketplace roles can sign up', (t) async {
+  testWidgets('Simple sign up with business and logistics specialisms', (
+    t,
+  ) async {
     await t.pumpWidget(MaterialApp(theme: loopTheme(), home: const Exchange()));
-    await t.tap(find.text('Household'));
-    await t.pumpAndSettle();
-    for (final role in [
-      'Recycler',
-      'Collector',
-      'Commercial',
-      'Aggregator',
-      'Repairer',
-      'Manufacturer',
-      'Municipal',
-    ]) {
-      expect(find.text(role), findsOneWidget);
-    }
+    await tapLabel(t, 'Create an account');
+    await tapLabel(t, 'Individual / Household');
+    expect(find.text('Business / Industry'), findsOneWidget);
+    expect(find.text('Collector / Logistics'), findsOneWidget);
+    expect(find.text('Recycler'), findsNothing);
+    await tapLabel(t, 'Business / Industry');
+    await tapLabel(t, 'Industry');
+    expect(find.text('Recycler'), findsOneWidget);
+    expect(find.text('Manufacturer'), findsOneWidget);
   });
   for (final width in [360.0, 1280.0]) {
     testWidgets('Recycler navigates offers and logistics at $width', (t) async {
@@ -63,7 +61,7 @@ void main() {
           home: Exchange(
             exchange: (a, d) async {
               calls.add((a, d));
-              if (a == 'register') return {'token': 'abc'};
+              if (a == 'login') return {'token': 'abc'};
               if (a == 'match') {
                 return {
                   'parts': [lot],
@@ -100,7 +98,7 @@ void main() {
         await t.pumpAndSettle();
       }
 
-      await tap('Create account');
+      await tap('Sign in');
       await t.scrollUntilVisible(
         find.text('Make offer'),
         150,
@@ -204,7 +202,7 @@ void main() {
         home: Exchange(
           exchange: (a, d) async {
             calls.add((a, d));
-            if (a == 'register') return {'token': 'example'};
+            if (a == 'login') return {'token': 'example'};
             return {
               'user': {
                 'id': 1,
@@ -224,7 +222,7 @@ void main() {
         ),
       ),
     );
-    await tapLabel(t, 'Create account');
+    await tapLabel(t, 'Sign in');
   }
 
   testWidgets(
@@ -244,7 +242,7 @@ void main() {
               );
             },
             exchange: (a, p) async {
-              if (a == 'register') return {'token': 'test'};
+              if (a == 'login') return {'token': 'test'};
               if (a == 'scan') {
                 return {
                   'materialCategory': 'Glass',
@@ -269,7 +267,7 @@ void main() {
           ),
         ),
       );
-      for (final label in ['Create account', 'List material', 'Take photo']) {
+      for (final label in ['Sign in', 'List material', 'Take photo']) {
         await tapLabel(t, label);
       }
       expect(source, ImageSource.camera);
@@ -340,6 +338,7 @@ void main() {
     await fill('Quantity (kg)', '6');
     await fill('Asking price (₹/kg)', '12');
     expect(find.textContaining('Estimated value: ₹72'), findsOneWidget);
+    await tapLabel(t, 'More details');
     await tapLabel(t, 'Once');
     await tapLabel(t, 'Weekly');
     await fill('Pickup hub (optional)', 'Park');

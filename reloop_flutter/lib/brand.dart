@@ -73,10 +73,10 @@ class LoopShell extends StatefulWidget {
   final List<Widget> pages, actions;
   final int initialIndex;
   @override
-  State<LoopShell> createState() => _LoopShellState();
+  State<LoopShell> createState() => LoopShellState();
 }
 
-class _LoopShellState extends State<LoopShell> {
+class LoopShellState extends State<LoopShell> {
   late int index = widget.initialIndex;
   static const tabs = ['Supply', 'Demand', 'Trips', 'Orders', 'Impact'];
   static const icons = [

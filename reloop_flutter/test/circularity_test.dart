@@ -109,13 +109,77 @@ Future<void> launch(
 }
 
 void main() {
+  testWidgets(
+    'First household visit shows examples without publishing privately',
+    (t) async {
+      final posts = <J>[];
+      await launch(t, 390, (a, p) async {
+        if (a == 'login') return {'token': 'test'};
+        if (a == 'supply') posts.add(p);
+        final demo = p['cityDemo'] == true;
+        return {
+          ...snapshot('Household'),
+          'notifications': [],
+          'earnings': 0,
+          'proceeds': 0,
+          'locked': false,
+          'cityDemo': demo,
+          'supplies': demo
+              ? [
+                  {
+                    ...part,
+                    'material': 'PET',
+                    'listingTitle': 'Example bottle',
+                  },
+                ]
+              : [],
+          'demands': demo ? [demand] : [],
+        };
+      });
+      await tapLabel(t, 'Sign in');
+      expect(find.text('Hyderabad · Demo marketplace'), findsOneWidget);
+      for (final (button, intent) in [
+        ('Donate', 'Donate'),
+        ('Request pickup', 'Collect'),
+      ]) {
+        await tapLabel(t, button);
+        expect(find.text('Asking price (₹/kg)'), findsNothing);
+        await t.enterText(find.byType(TextField).first, '4');
+        await tapLabel(t, 'Publish');
+        expect(posts.last['intent'], intent);
+        expect(posts.last['price'], 0);
+        expect(posts.last['cityDemo'], isNot(true));
+      }
+      await tapLabel(t, 'Demand');
+      expect(find.text('Request material'), findsOneWidget);
+      expect(find.textContaining('Factory'), findsWidgets);
+    },
+  );
+  testWidgets('Retry a lost marketplace response without signing in twice', (
+    t,
+  ) async {
+    int logins = 0, attempts = 0;
+    await launch(t, 390, (a, d) async {
+      if (a == 'login') {
+        logins++;
+        return {'token': 'test'};
+      }
+      expect(d['token'], 'test');
+      if (attempts++ == 0) throw TimeoutException('offline');
+      return {...snapshot('Household'), 'locked': true};
+    });
+    await tapLabel(t, 'Sign in');
+    await tapLabel(t, 'Retry loading');
+    expect(logins, 1);
+    expect(find.text('List material'), findsOneWidget);
+  });
   testWidgets('Guided collection starts only inside private Hyderabad', (
     t,
   ) async {
     final calls = <(String, J)>[];
     await launch(t, 390, (a, d) async {
       calls.add((a, d));
-      if (a == 'register') return {'token': 'test'};
+      if (a == 'login') return {'token': 'test'};
       return {
         ...snapshot('Household'),
         'host': true,
@@ -123,7 +187,7 @@ void main() {
         'cityDemo': d['cityDemo'] == true,
       };
     });
-    await tapLabel(t, 'Create account');
+    await tapLabel(t, 'Sign in');
     expect(find.text('Start 20 kg collection'), findsNothing);
     await tapLabel(t, 'Hyderabad demo');
     await tapLabel(t, 'Start 20 kg collection');
@@ -137,7 +201,7 @@ void main() {
       final calls = <(String, J)>[];
       await launch(t, width, (a, d) async {
         calls.add((a, d));
-        if (a == 'register') return {'token': 'test'};
+        if (a == 'login') return {'token': 'test'};
         if (a == 'match') return preview;
         final city = d['cityDemo'] == true;
         return {
@@ -161,7 +225,7 @@ void main() {
         };
       });
       Future<void> tap(String label) => tapLabel(t, label);
-      await tap('Create account');
+      await tap('Sign in');
       await tap('Hyderabad demo');
       expect(calls.last.$1, 'snapshot');
       expect(calls.last.$2, {
@@ -235,7 +299,7 @@ void main() {
       return snapshot('Aggregator');
     });
     Future<void> tap(String label) => tapLabel(t, label);
-    await tap('Already registered? Sign in');
+
     await t.tap(find.text('Sign in'));
     await t.pump();
     expect(find.text('Signing in…'), findsOneWidget);
@@ -264,14 +328,14 @@ void main() {
     (t) async {
       final ids = <String>[];
       await launch(t, 768, (a, d) async {
-        if (a == 'register') return {'token': 'test'};
+        if (a == 'login') return {'token': 'test'};
         if (a == 'trip') {
           ids.add(d['requestId']);
           if (ids.length == 1) throw Exception('Interrupted');
         }
         return snapshot('Municipal');
       });
-      await tapLabel(t, 'Create account');
+      await tapLabel(t, 'Sign in');
       for (var n = 0; n < 2; n++) {
         await tapLabel(t, 'New trip');
         for (final i in [0, 1, 3]) {
@@ -295,7 +359,7 @@ void main() {
     (t) async {
       final merged = <int>[];
       await launch(t, 768, (a, d) async {
-        if (a == 'register') return {'token': 'test'};
+        if (a == 'login') return {'token': 'test'};
         if (a == 'combine') merged.add(d['demandId']);
         return {
           ...snapshot('Repairer'),
@@ -312,7 +376,7 @@ void main() {
           ],
         };
       });
-      await tapLabel(t, 'Create account');
+      await tapLabel(t, 'Sign in');
       await tapLabel(t, 'Demand');
       await t.tap(find.text('Combine requests').first);
       await t.pumpAndSettle();
@@ -330,7 +394,7 @@ void main() {
     t,
   ) async {
     await launch(t, 360, (a, d) async {
-      if (a == 'register') return {'token': 'test'};
+      if (a == 'login') return {'token': 'test'};
       if (a == 'match') return preview;
       return {
         ...snapshot('Municipal'),
@@ -342,7 +406,7 @@ void main() {
         ],
       };
     });
-    await tapLabel(t, 'Create account');
+    await tapLabel(t, 'Sign in');
     await tapLabel(t, 'Orders');
     expect(find.text('Record recovery'), findsNothing);
     await tapLabel(t, 'PET demo');

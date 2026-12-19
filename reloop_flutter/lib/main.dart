@@ -11,6 +11,7 @@ part 'workflows.dart';
 part 'circularity.dart';
 part 'operations.dart';
 part 'hubs.dart';
+part 'discover.dart';
 
 const qualities = ['Mixed', 'Sorted', 'Ready'];
 const methods = [
@@ -56,10 +57,15 @@ class Exchange extends StatefulWidget {
 }
 
 class _ExchangeState extends State<Exchange> {
+  final shell = GlobalKey<LoopShellState>();
+  J examples = {};
+  bool loadingExamples = false;
+  void refreshExamples([bool loading = false]) =>
+      setState(() => loadingExamples = loading);
   Client? api;
   String token = '', filter = 'All', role = 'Household';
   String hubFilter = '';
-  bool ownOnly = false;
+  final myPostTabs = <String>{};
   final pages = <String, int>{};
 
   List<Widget> paged<T>(
@@ -132,16 +138,18 @@ class _ExchangeState extends State<Exchange> {
     pages.clear();
     filter = 'All';
     hubFilter = '';
-    ownOnly = false;
+    myPostTabs.clear();
   }
 
-  bool register = true, busy = false, demo = false;
+  bool register = false, busy = false, demo = false;
   J state = {};
   bool live = false;
   bool get cityDemo => state['cityDemo'] == true;
   bool get simulation => demo || cityDemo;
   bool get judging => state['judging'] == true;
   bool get buyer => [
+    'Household',
+    'Commercial',
     'Industry',
     'Recycler',
     'Aggregator',
@@ -191,6 +199,9 @@ class _ExchangeState extends State<Exchange> {
     final result = jsonDecode(
       await api!.market.exchange(action, jsonEncode(payload)),
     );
+    if (result['error'] == 'Sign in again' && mounted) {
+      setState(forget);
+    }
     if (result['error'] != null) throw FormatException(result['error']);
     return result;
   }
@@ -260,6 +271,8 @@ class _ExchangeState extends State<Exchange> {
       'joinHub' => 'Lot added to hub.',
       'leaveHub' => 'Lot removed from hub.',
       'combine' => 'Requests combined.',
+      'bid' => 'Request sent. Check Offers for the reply.',
+      'claimPickup' => 'Pickup accepted. Open Orders for the handoff.',
       'accept' => 'Order booked. See Orders for pickup.',
       'pickup' => 'Pickup confirmed. The buyer can now confirm delivery.',
       'deliver' => 'Delivery confirmed. Record recovery in Orders.',
@@ -317,6 +330,207 @@ class _ExchangeState extends State<Exchange> {
       ),
     ),
   );
+  String authError = '', group = 'Individual / Household';
+  bool visible = false;
+  static const groups = {
+    'Individual / Household': ['Household'],
+    'Business / Industry': [
+      'Industry',
+      'Commercial',
+      'Manufacturer',
+      'Recycler',
+      'Repairer',
+      'Aggregator',
+    ],
+    'Collector / Logistics': ['Collector', 'Transporter', 'Municipal'],
+  };
+  @override
+  void initState() {
+    super.initState();
+    token = readSession();
+    if (token.isNotEmpty) enterMarket();
+  }
+
+  void forget() {
+    examples = {};
+    loadingExamples = false;
+    token = '';
+    storeSession('');
+    state = {};
+    password.clear();
+    name.clear();
+    city.clear();
+    register = demo = live = visible = false;
+    group = groups.keys.first;
+    role = 'Household';
+    authError = '';
+    resetFilters();
+  }
+
+  Future<void> signOut() => run(() async {
+    try {
+      await send('logout');
+    } finally {
+      forget();
+      email.clear();
+    }
+  });
+  Future<void> enterMarket() async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      authError = '';
+    });
+    try {
+      if (token.isEmpty) {
+        final result = await send(register ? 'register' : 'login', {
+          'email': email.text.trim().toLowerCase(),
+          'password': password.text,
+          if (register) ...{
+            'name': name.text.trim(),
+            'role': role,
+            'location': city.text.trim(),
+          },
+        });
+        token = result['token'];
+        storeSession(token);
+        password.clear();
+        visible = false;
+      }
+      final current = await send('snapshot', {'live': true});
+      if (!mounted) return;
+      state = current;
+      live = current['host'] == true && !judging;
+      if (current['locked'] == false && publicMarket) fetchExamples();
+    } on FormatException catch (e) {
+      if (e.message == 'Sign in again') {
+        forget();
+        authError = 'Your session ended. Please sign in again.';
+      } else if (e.message == 'Email already registered') {
+        register = false;
+        authError = 'You already have an account. Sign in with your password.';
+      } else {
+        authError = e.message;
+      }
+    } catch (_) {
+      authError = token.isNotEmpty
+          ? 'Signed in, but the marketplace could not load. Retry without signing in again.'
+          : 'Could not connect. Check your connection and try again.';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Widget loginFields() => AutofillGroup(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (token.isEmpty) ...[
+          title(register ? 'Create your account' : 'Welcome back'),
+          const SizedBox(height: 16),
+          if (register) ...[
+            field(name, 'Name or organisation'),
+            field(city, 'City'),
+            dropdown(
+              groups.keys.toList(),
+              group,
+              'Account type',
+              (v) => setState(() {
+                group = v;
+                role = groups[v]!.first;
+              }),
+            ),
+            if (groups[group]!.length > 1)
+              dropdown(
+                groups[group]!,
+                role,
+                'Speciality',
+                (v) => setState(() => role = v),
+              ),
+          ],
+          TextField(
+            controller: email,
+            autocorrect: false,
+            keyboardType: TextInputType.emailAddress,
+            autofillHints: const [AutofillHints.username, AutofillHints.email],
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(labelText: 'Email'),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: password,
+            autocorrect: false,
+            enableSuggestions: false,
+            obscureText: !visible,
+            autofillHints: [
+              register ? AutofillHints.newPassword : AutofillHints.password,
+            ],
+            onSubmitted: (_) => enterMarket(),
+            decoration: InputDecoration(
+              labelText: 'Password',
+              helperText: register ? '8–64 characters' : null,
+              suffixIcon: IconButton(
+                tooltip: visible ? 'Hide password' : 'Show password',
+                icon: Icon(
+                  visible
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                ),
+                onPressed: () => setState(() => visible = !visible),
+              ),
+            ),
+          ),
+        ] else
+          title('Opening your marketplace'),
+        if (authError.isNotEmpty)
+          Semantics(
+            liveRegion: true,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                authError,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          ),
+        const SizedBox(height: 16),
+        FilledButton(
+          onPressed: busy ? null : enterMarket,
+          child: Text(
+            busy
+                ? (token.isNotEmpty
+                      ? 'Loading marketplace…'
+                      : register
+                      ? 'Creating account…'
+                      : 'Signing in…')
+                : token.isNotEmpty
+                ? 'Retry loading'
+                : register
+                ? 'Create account'
+                : 'Sign in',
+          ),
+        ),
+        TextButton(
+          onPressed: busy
+              ? null
+              : token.isNotEmpty
+              ? signOut
+              : () => setState(() {
+                  register = !register;
+                  authError = '';
+                  visible = false;
+                }),
+          child: Text(
+            token.isNotEmpty
+                ? 'Sign out'
+                : register
+                ? 'Already registered? Sign in'
+                : 'Create an account',
+          ),
+        ),
+      ],
+    ),
+  );
   Widget auth() => Scaffold(
     body: SafeArea(
       child: Center(
@@ -362,92 +576,7 @@ class _ExchangeState extends State<Exchange> {
                   ),
                   Padding(
                     padding: const EdgeInsets.all(24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        title(
-                          register ? 'Create your account' : 'Welcome back',
-                        ),
-                        const SizedBox(height: 20),
-                        if (register) ...[
-                          field(name, 'Name or organisation'),
-                          field(city, 'City'),
-                          dropdown(
-                            [
-                              'Household',
-                              'Industry',
-                              'Recycler',
-                              'Transporter',
-                              'Collector',
-                              'Commercial',
-                              'Aggregator',
-                              'Repairer',
-                              'Manufacturer',
-                              'Municipal',
-                            ],
-                            role,
-                            'Account type',
-                            (v) => setState(() => role = v),
-                          ),
-                        ],
-                        field(email, 'Email'),
-                        field(
-                          password,
-                          'Password · 8+ characters',
-                          secret: true,
-                        ),
-                        FilledButton(
-                          onPressed: busy
-                              ? null
-                              : () => run(() async {
-                                  final r = await send(
-                                    register ? 'register' : 'login',
-                                    {
-                                      'name': name.text,
-                                      'email': email.text,
-                                      'password': password.text,
-                                      'location': city.text,
-                                      'role': role,
-                                    },
-                                  );
-                                  token = r['token'];
-                                  password.clear();
-                                  state = await send('snapshot');
-                                }),
-                          child: busy
-                              ? Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    const SizedBox.square(
-                                      dimension: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Flexible(
-                                      child: Text(
-                                        register
-                                            ? 'Creating account…'
-                                            : 'Signing in…',
-                                      ),
-                                    ),
-                                  ],
-                                )
-                              : Text(register ? 'Create account' : 'Sign in'),
-                        ),
-                        TextButton(
-                          onPressed: busy
-                              ? null
-                              : () => setState(() => register = !register),
-                          child: Text(
-                            register
-                                ? 'Already registered? Sign in'
-                                : 'Create an account',
-                          ),
-                        ),
-                      ],
-                    ),
+                    child: loginFields(),
                   ),
                 ],
               ),
@@ -457,7 +586,13 @@ class _ExchangeState extends State<Exchange> {
       ),
     ),
   );
-  Future<void> create(String type, {bool guided = false}) async {
+  Future<void> create(
+    String type, {
+    bool guided = false,
+    bool photo = false,
+    String purpose = 'Sell',
+    String? material,
+  }) async {
     final trip = type == 'trip', supply = type == 'supply';
     final loc = TextEditingController(
           text: cityDemo ? 'Hyderabad' : user['location'],
@@ -473,7 +608,7 @@ class _ExchangeState extends State<Exchange> {
     final hub = TextEditingController(), delivery = TextEditingController();
     final details = GlobalKey<FormState>();
     final extra = <String, dynamic>{};
-    String mat = 'PET', msg = '', cadence = 'Once';
+    String mat = material ?? 'PET', msg = '', cadence = 'Once';
     bool scanning = false, allowFallback = false, localOnly = false;
     String grade = supply ? 'Mixed' : 'Any', plan = 'Auto';
     Future<void> scan(
@@ -535,7 +670,7 @@ class _ExchangeState extends State<Exchange> {
             trip
                 ? 'Offer transport'
                 : supply
-                ? 'List material'
+                ? (photo ? 'Identify item' : 'List material')
                 : 'Request material',
           ),
           content: SizedBox(
@@ -545,19 +680,6 @@ class _ExchangeState extends State<Exchange> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (supply) ...[
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: allowFallback,
-                    onChanged: scanning
-                        ? null
-                        : (v) => refresh(() => allowFallback = v ?? false),
-                    title: const Text(
-                      'Allow another hosted vision provider if configured',
-                    ),
-                    subtitle: const Text(
-                      'Optional. Otherwise only NVIDIA and the ReLoop classifier are used.',
-                    ),
-                  ),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.camera_alt_outlined),
                     label: const Text('Take photo'),
@@ -577,7 +699,7 @@ class _ExchangeState extends State<Exchange> {
                     const Text('Identifying…'),
                   ],
                   const Text(
-                    'Photo optional. ReLoop sends it to NVIDIA; the backup classifier estimates material only. Avoid personal information. You can enter or correct all details manually.',
+                    'Optional: photos go to NVIDIA for identification. Avoid personal details. Check the result before posting.',
                   ),
                   if (msg.isNotEmpty)
                     Text(msg, style: const TextStyle(color: forest)),
@@ -590,6 +712,64 @@ class _ExchangeState extends State<Exchange> {
                     'Material',
                     (v) => refresh(() => mat = v),
                   ),
+                if (supply && !guided) ...[
+                  const Text(
+                    'What would you like to do?',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final x in const {
+                        'Sell': 'Sell',
+                        'Donate': 'Donate',
+                        'Collect': 'Request pickup',
+                      }.entries)
+                        ChoiceChip(
+                          label: Text(x.value),
+                          selected: purpose == x.key,
+                          onSelected: (_) => refresh(() => purpose = x.key),
+                        ),
+                    ],
+                  ),
+                  if (purpose != 'Sell')
+                    Text(
+                      purpose == 'Donate'
+                          ? 'Offer this material for free. The recipient arranges transport.'
+                          : 'Offer this item for free to a collector. Pickup is pending until accepted.',
+                    ),
+                  Wrap(
+                    children: [
+                      TextButton(
+                        onPressed: () => showBuyers(mat),
+                        child: const Text('Interested buyers'),
+                      ),
+                      TextButton(
+                        onPressed: () => showDialog<void>(
+                          context: ctx,
+                          builder: (c) => AlertDialog(
+                            title: Text('Reuse $mat'),
+                            content: Text(reuseTip(mat)),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(c),
+                                child: const Text('Close'),
+                              ),
+                              TextButton(
+                                onPressed: () {
+                                  Navigator.pop(c);
+                                  refresh(() => purpose = 'Donate');
+                                },
+                                child: const Text('Donate instead'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        child: const Text('Reuse ideas'),
+                      ),
+                    ],
+                  ),
+                ],
                 if (!trip) ...[
                   dropdown(
                     [if (!supply) 'Any', ...qualities],
@@ -619,7 +799,7 @@ class _ExchangeState extends State<Exchange> {
                   onChanged: (_) => refresh(() {}),
                   numeric: true,
                 ),
-                if (!trip)
+                if (!trip && purpose == 'Sell')
                   Padding(
                     padding: const EdgeInsets.only(bottom: 16),
                     child: Text(
@@ -630,15 +810,16 @@ class _ExchangeState extends State<Exchange> {
                       ),
                     ),
                   ),
-                field(
-                  price,
-                  trip
-                      ? 'Transport quote (₹)'
-                      : supply
-                      ? 'Asking price (₹/kg)'
-                      : 'Buyer offer (₹/kg)',
-                  numeric: true,
-                ),
+                if (purpose == 'Sell')
+                  field(
+                    price,
+                    trip
+                        ? 'Transport quote (₹)'
+                        : supply
+                        ? 'Asking price (₹/kg)'
+                        : 'Buyer offer (₹/kg)',
+                    numeric: true,
+                  ),
                 field(loc, trip ? 'Destination city' : 'City'),
                 if (trip) field(km, 'Estimated detour (km)', numeric: true),
                 if (!supply)
@@ -689,29 +870,54 @@ class _ExchangeState extends State<Exchange> {
                     ),
                   ),
                 if (supply) ...[
-                  dropdown(
-                    ['Once', 'Weekly', 'Monthly'],
-                    cadence,
-                    'Frequency',
-                    (v) => refresh(() => cadence = v),
-                  ),
-                  if (cadence != 'Once')
-                    const Padding(
-                      padding: EdgeInsets.only(bottom: 16),
-                      child: Text(
-                        'Renew manually in My listing history when the next batch is due.',
+                  field(listingTitle, 'Listing title (optional)'),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: const Text('More details'),
+                    children: [
+                      dropdown(
+                        ['Once', 'Weekly', 'Monthly'],
+                        cadence,
+                        'Frequency',
+                        (v) => refresh(() => cadence = v),
                       ),
-                    ),
-                  field(hub, 'Pickup hub (optional)'),
-                  field(delivery, 'Delivery fee (₹, optional)', numeric: true),
-                  field(listingTitle, 'Listing title'),
-                  field(subtype, 'Probable subtype'),
-                  field(condition, 'Visible condition'),
-                  const Text(
-                    'Prefer safe reuse first, then repair. Separate damaged materials for a suitable recycler. Never reuse contaminated packaging for food.',
+                      if (cadence != 'Once')
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 16),
+                          child: Text(
+                            'Renew manually in My listing history when the next batch is due.',
+                          ),
+                        ),
+                      field(hub, 'Pickup hub (optional)'),
+                      if (purpose == 'Sell')
+                        field(
+                          delivery,
+                          'Delivery fee (₹, optional)',
+                          numeric: true,
+                        ),
+
+                      field(subtype, 'Probable subtype'),
+                      field(condition, 'Visible condition'),
+                      const Text(
+                        'Prefer safe reuse first, then repair. Separate damaged materials for a suitable recycler. Never reuse contaminated packaging for food.',
+                      ),
+                      field(recovery, 'Recovery methods (separate with ;)'),
+                      field(desc, 'Description'),
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: allowFallback,
+                        onChanged: scanning
+                            ? null
+                            : (v) => refresh(() => allowFallback = v ?? false),
+                        title: const Text(
+                          'Allow another hosted vision provider if configured',
+                        ),
+                        subtitle: const Text(
+                          'Optional. Otherwise only NVIDIA and the ReLoop classifier are used.',
+                        ),
+                      ),
+                    ],
                   ),
-                  field(recovery, 'Recovery methods (separate with ;)'),
-                  field(desc, 'Description'),
                 ],
               ],
             ),
@@ -727,9 +933,11 @@ class _ExchangeState extends State<Exchange> {
                   : () {
                       if ([
                             kg,
-                            price,
+                            if (purpose == 'Sell') price,
                             if (trip) km,
-                            if (delivery.text.trim().isNotEmpty) delivery,
+                            if (purpose == 'Sell' &&
+                                delivery.text.trim().isNotEmpty)
+                              delivery,
                           ].any((c) => (int.tryParse(c.text) ?? 0) <= 0) ||
                           loc.text.trim().isEmpty) {
                         refresh(
@@ -765,14 +973,18 @@ class _ExchangeState extends State<Exchange> {
                           'localOnly': localOnly,
                         },
                         if (supply) ...{
+                          'intent': purpose,
                           'cadence': cadence,
                           if (hub.text.trim().isNotEmpty)
                             'hub': hub.text.trim(),
-                          if (delivery.text.trim().isNotEmpty)
+                          if (purpose == 'Sell' &&
+                              delivery.text.trim().isNotEmpty)
                             'deliveryCost': int.parse(delivery.text),
                         },
                         trip ? 'capacity' : 'kg': int.parse(kg.text),
-                        trip ? 'cost' : 'price': int.parse(price.text),
+                        trip ? 'cost' : 'price': purpose == 'Sell'
+                            ? int.parse(price.text)
+                            : 0,
                         'location': loc.text,
                         'km': int.tryParse(km.text),
                         'description': desc.text,
@@ -792,7 +1004,27 @@ class _ExchangeState extends State<Exchange> {
         ),
       ),
     );
-    if (data != null) await update(type, data);
+    if (data != null) {
+      await update(type, data);
+      if (mounted &&
+          state.isNotEmpty &&
+          (state[trip
+                      ? 'trips'
+                      : supply
+                      ? 'supplies'
+                      : 'demands']
+                  as List)
+              .any((x) => mine(x))) {
+        setState(resetFilters);
+        shell.currentState?.select(
+          trip
+              ? 2
+              : supply
+              ? 0
+              : 1,
+        );
+      }
+    }
   }
 
   Future<void> match(J d) async {
@@ -1075,6 +1307,10 @@ class _ExchangeState extends State<Exchange> {
                 child: Image.network(
                   Uri.base.resolve('/lots/$image.png').toString(),
                   width: MediaQuery.sizeOf(context).width < 520 ? 52 : 94,
+                  height: MediaQuery.sizeOf(context).width < 520 ? 52 : 94,
+                  frameBuilder: (_, child, frame, _) => frame == null
+                      ? const CircleAvatar(child: Icon(Icons.recycling))
+                      : child,
                   fit: BoxFit.cover,
                   semanticLabel: 'Material illustration',
                   errorBuilder: (_, e, t) => const Icon(Icons.recycling),
@@ -1117,6 +1353,7 @@ class _ExchangeState extends State<Exchange> {
     for (final v in state['supplies'])
       if ((v['hub'] ?? '') != '') v['hub'] as String,
   };
+  bool get ordersExist => (state['orders'] as List).isNotEmpty;
   Widget market(
     String key,
     String heading,
@@ -1129,32 +1366,54 @@ class _ExchangeState extends State<Exchange> {
         ? mergeGroups()
         : const <int, List<J>>{};
     final query = searches[key] ?? '';
-    final rows = (state[key] as List).reversed.where(
-      (v) =>
-          (query.isEmpty ||
-              [
-                'name',
-                'material',
-                'listingTitle',
-                'location',
-                'origin',
-                'description',
-                'hub',
-              ].any(
-                (k) => (v[k] ?? '').toString().toLowerCase().contains(query),
-              )) &&
-          (!ownOnly || mine(v)) &&
-          (!supply ||
-              ((filter == 'All' || v['material'] == filter) &&
-                  (hubFilter.isEmpty || v['hub'] == hubFilter))),
-    );
+    final ownOnly = myPostTabs.contains(key);
+    bool matches(dynamic v) =>
+        (query.isEmpty ||
+            [
+              'name',
+              'sellerRole',
+              'material',
+              'listingTitle',
+              'location',
+              'origin',
+              'description',
+              'hub',
+            ].any(
+              (k) => (v[k] ?? '').toString().toLowerCase().contains(query),
+            )) &&
+        (!ownOnly || mine(v)) &&
+        (!supply ||
+            ((filter == 'All' || v['material'] == filter) &&
+                (hubFilter.isEmpty || v['hub'] == hubFilter)));
+    final rows = (state[key] as List).reversed.where(matches);
+    final samples = publicMarket && !ownOnly
+        ? varied(items(examples, key).where(matches), key)
+        : <J>[];
     return page(
       heading,
       hint,
       [
         if (supply) ...[
           if (cityDemo) collectionGuide(),
-          dashboard(),
+          if (publicMarket && offers.isEmpty) quickActions(),
+          if (publicMarket &&
+              !ownOnly &&
+              !ordersExist &&
+              offers.isEmpty &&
+              (examples.isNotEmpty || loadingExamples))
+            activity(),
+          if (!publicMarket ||
+              ordersExist ||
+              history.isNotEmpty ||
+              offers.isNotEmpty ||
+              (state['notifications'] as List?)?.isNotEmpty == true ||
+              state['unread'] != null && state['unread'] > 0 ||
+              carrier ||
+              (state['demands'] as List).any((x) => mine(x)) ||
+              (state['earnings'] ?? 0) > 0 ||
+              (state['proceeds'] ?? 0) > 0)
+            dashboard(),
+
           if (canCreateHub || batches.isNotEmpty) hubPanel(),
           if (offers.isNotEmpty)
             ExpansionTile(
@@ -1174,6 +1433,16 @@ class _ExchangeState extends State<Exchange> {
                 offerTile,
               ),
             ),
+          if (publicMarket && offers.isNotEmpty) quickActions(),
+          if (publicMarket &&
+              !ownOnly &&
+              !ordersExist &&
+              offers.isEmpty &&
+              examples.isEmpty &&
+              !loadingExamples)
+            activity(),
+          if (publicMarket && !ownOnly && !ordersExist && offers.isNotEmpty)
+            activity(),
           if (history.isNotEmpty)
             ExpansionTile(
               key: const PageStorageKey('listingHistory'),
@@ -1184,7 +1453,7 @@ class _ExchangeState extends State<Exchange> {
                 historyTile,
               ),
             ),
-          if (!buyer && opportunities().isNotEmpty)
+          if (opportunities().isNotEmpty)
             ExpansionTile(
               key: const PageStorageKey('opportunities'),
               title: const Text('Buyer opportunities'),
@@ -1234,6 +1503,7 @@ class _ExchangeState extends State<Exchange> {
                         onPressed: () => setState(() {
                           searches.remove(key);
                           pages.remove(key);
+                          pages.remove('examples$key');
                         }),
                       ),
                       labelText: 'Search ${heading.toLowerCase()}',
@@ -1241,6 +1511,7 @@ class _ExchangeState extends State<Exchange> {
                     onChanged: (text) => setState(() {
                       searches[key] = text.trim().toLowerCase();
                       pages.remove(key);
+                      pages.remove('examples$key');
                     }),
                   ),
                 ),
@@ -1254,6 +1525,7 @@ class _ExchangeState extends State<Exchange> {
                   'Filter by material',
                   (v) => setState(() {
                     pages.remove('supplies');
+                    pages.remove('examplessupplies');
                     filter = v;
                   }),
                 ),
@@ -1271,6 +1543,7 @@ class _ExchangeState extends State<Exchange> {
                     'Pickup hub',
                     (v) => setState(() {
                       pages.remove('supplies');
+                      pages.remove('examplessupplies');
                       hubFilter = v == 'All hubs' ? '' : v;
                     }),
                   ),
@@ -1282,7 +1555,7 @@ class _ExchangeState extends State<Exchange> {
                 selected: ownOnly,
                 onSelected: (v) => setState(() {
                   pages.clear();
-                  ownOnly = v;
+                  v ? myPostTabs.add(key) : myPostTabs.remove(key);
                 }),
                 label: const Text('My posts'),
               ),
@@ -1294,10 +1567,14 @@ class _ExchangeState extends State<Exchange> {
             padding: const EdgeInsets.only(bottom: 14),
             child: Text(estimate(state['supplies'], filter, null)),
           ),
-        if (rows.isEmpty)
+        if (rows.isEmpty && samples.isEmpty && !loadingExamples)
           tile(
-            'No matching posts',
+            ownOnly ? 'You have no matching posts' : 'No matching posts',
             'Clear filters or refresh to check for new activity.',
+            button: TextButton(
+              onPressed: () => setState(resetFilters),
+              child: const Text('Clear filters'),
+            ),
           ),
         ...paged<J>(
           key,
@@ -1320,7 +1597,11 @@ class _ExchangeState extends State<Exchange> {
                 )
               : tile(
                   "${v['listingTitle'] ?? v['material']}  ·  ${v['kg']} kg",
-                  "${v['name']} • ${v['location']}\n₹${v['price']}/kg  ${v['description'] ?? ''}${listingGrade(v, supply)}\n${[if (v['listingTitle'] != null) v['material'], v['probableSubtype'], v['visibleCondition'], ...?(v['suggestedRecoveryMethods'] as List?)].whereType<String>().where((s) => s.isNotEmpty).join(' · ')}${logistics(v).isEmpty ? '' : '\n${logistics(v)}'}",
+                  "${organisation(v)} • ${v['location']}\n${v['intent'] == 'Collect'
+                      ? 'Pickup requested · Free'
+                      : v['intent'] == 'Donate'
+                      ? 'Free donation'
+                      : '₹${v['price']}/kg'}  ${v['description'] ?? ''}${listingGrade(v, supply)}\n${[if (v['listingTitle'] != null) v['material'], v['probableSubtype'], v['visibleCondition'], ...?(v['suggestedRecoveryMethods'] as List?)].whereType<String>().where((s) => s.isNotEmpty).join(' · ')}${logistics(v).isEmpty ? '' : '\n${logistics(v)}'}",
                   image: v['image'],
                   button: Wrap(
                     spacing: 8,
@@ -1332,6 +1613,36 @@ class _ExchangeState extends State<Exchange> {
                           v['collectionId'] == null)
                         management(v, key),
                       if (supply &&
+                          v['intent'] == 'Collect' &&
+                          v['hubId'] == null &&
+                          (carrier || simulation) &&
+                          (!mine(v) || simulation))
+                        FilledButton(
+                          onPressed: () => pickupClaim(v),
+                          child: const Text('Accept pickup'),
+                        ),
+                      if (supply &&
+                          v['intent'] == 'Donate' &&
+                          v['hubId'] == null &&
+                          !simulation &&
+                          !offers.any(
+                            (o) =>
+                                mine(o) &&
+                                o['supplyId'] == v['id'] &&
+                                [
+                                  'Pending',
+                                  'Shortlisted',
+                                  'Countered',
+                                ].contains(o['status']),
+                          ) &&
+                          (buyer || simulation) &&
+                          (!mine(v) || simulation))
+                        TextButton(
+                          onPressed: () => requestDonation(v),
+                          child: const Text('Request this material'),
+                        ),
+                      if (supply &&
+                          v['price'] > 0 &&
                           v['hubId'] == null &&
                           (cityDemo || !mine(v)) &&
                           (buyer || simulation) &&
@@ -1354,6 +1665,12 @@ class _ExchangeState extends State<Exchange> {
                           onPressed: () => combine(v, group),
                           child: const Text('Combine requests'),
                         ),
+                      if (!supply && !mine(v) && !simulation)
+                        TextButton(
+                          onPressed: () =>
+                              create('supply', material: v['material']),
+                          child: const Text('I have this material'),
+                        ),
                       if (!supply)
                         TextButton.icon(
                           icon: const Icon(Icons.hub_outlined),
@@ -1365,6 +1682,29 @@ class _ExchangeState extends State<Exchange> {
                 ),
           columns: true,
         ),
+        if (samples.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(
+              supply
+                  ? 'Hyderabad · Demo listings'
+                  : trip
+                  ? 'Hyderabad · Demo collectors'
+                  : 'Hyderabad · Demo buyers',
+              style: const TextStyle(
+                color: forest,
+                fontWeight: FontWeight.bold,
+                fontSize: 17,
+              ),
+            ),
+          ),
+          ...paged<J>(
+            'examples$key',
+            samples,
+            (x) => exampleCard(key, x),
+            columns: true,
+          ),
+        ],
       ],
       action: simulation || supply || (trip ? carrier : buyer)
           ? FilledButton.icon(
@@ -1416,6 +1756,7 @@ class _ExchangeState extends State<Exchange> {
               o['status'] != 'Delivered',
         );
     return LoopShell(
+      key: shell,
       actions: [
         if (state['host'] == true && !simulation)
           modeAction(
@@ -1429,7 +1770,10 @@ class _ExchangeState extends State<Exchange> {
             }),
           ),
         if (cityDemo) modeAction('Exit demo', Icons.exit_to_app, toggleCity),
-        if (state['locked'] != true && !judging && !cityDemo)
+        if (state['locked'] != true &&
+            !judging &&
+            !cityDemo &&
+            (demo || state['locked'] != false || !publicMarket))
           modeAction(
             demo ? 'Exit demo' : 'PET demo',
             demo ? Icons.exit_to_app : Icons.science_outlined,
@@ -1451,19 +1795,18 @@ class _ExchangeState extends State<Exchange> {
         PopupMenuButton<String>(
           tooltip: 'Profile',
           icon: const Icon(Icons.account_circle_outlined),
-          onSelected: (x) => x == 'city'
+          onSelected: (x) => x == 'pet'
+              ? run(() async {
+                  final next = await send('seed', {'demo': true});
+                  demo = true;
+                  state = next;
+                  resetFilters();
+                })
+              : x == 'city'
               ? toggleCity()
               : x == 'profile'
               ? transact('profile', user)
-              : run(() async {
-                  await send('logout');
-                  state = {};
-                  token = '';
-                  demo = false;
-                  register = false;
-                  live = false;
-                  resetFilters();
-                }),
+              : signOut(),
           itemBuilder: (_) => [
             PopupMenuItem(
               enabled: false,
@@ -1473,6 +1816,8 @@ class _ExchangeState extends State<Exchange> {
             ),
             if (state['locked'] != true && !simulation)
               const PopupMenuItem(value: 'city', child: Text('Hyderabad demo')),
+            if (publicMarket && state['locked'] == false)
+              const PopupMenuItem(value: 'pet', child: Text('100 kg PET demo')),
             if (state['locked'] != true)
               const PopupMenuItem(
                 value: 'profile',
@@ -1488,21 +1833,23 @@ class _ExchangeState extends State<Exchange> {
           'Supply',
           'supply',
           'List material',
-          cityDemo ? 'Follow the collection below or explore local offers.' : 'List a material or browse local asking prices. Try a private collection in Profile → Hyderabad demo.',
+          cityDemo
+              ? 'Follow the collection below or explore local offers.'
+              : 'Buy, sell or give away materials. Your posts are public.',
         ),
         market(
           'demands',
           'Demand',
           'demand',
           'Request material',
-          'Compare eligible lots and transport costs. Book a full or partial match.',
+          'See who is buying, or request materials for yourself.',
         ),
         market(
           'trips',
           'Trips',
           'trip',
           'Offer transport',
-          'Transport quotes by destination, remaining capacity and estimated detour.',
+          'Find collectors by route, available capacity and price.',
         ),
         page(
           'Orders',
@@ -1514,7 +1861,8 @@ class _ExchangeState extends State<Exchange> {
                 icon: const Icon(Icons.replay),
                 label: const Text('Repeat PET demo'),
               ),
-            if (orders.isEmpty)
+            if (orders.isEmpty) ...exampleHistory(false),
+            if (orders.isEmpty && examples.isEmpty)
               tile(
                 'No orders yet',
                 'Match suppliers under Demand or accept an offer.',
@@ -1534,6 +1882,7 @@ class _ExchangeState extends State<Exchange> {
                 icon: const Icon(Icons.replay),
                 label: const Text('Repeat PET demo'),
               ),
+            if (done.isEmpty) ...exampleHistory(true),
             tile(
               '$kg kg delivered',
               '${done.length} completed orders · order-wide ₹${savings.abs()} ${savings < 0 ? 'above separate pickup estimates' : 'estimated transport savings'}',

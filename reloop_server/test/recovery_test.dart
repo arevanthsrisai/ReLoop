@@ -97,7 +97,7 @@ void main() {
     expect(call(r, 'snapshot')['orders'], isEmpty);
   });
   test('role permissions, requirements, invalid fields', () {
-    expect(() => call(h, 'demand', lot), throwsFormatException);
+    expect(() => call(c, 'demand', lot), throwsFormatException);
     expect(
       () => call(b, 'trip', {
         'km': 1,

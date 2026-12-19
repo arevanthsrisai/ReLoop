@@ -8,7 +8,13 @@ void main() {
   const lot = {'material': 'PET', 'location': 'Guntur', 'kg': 20, 'price': 24};
   setUp(() {
     state = initial();
-    for (final role in ['Household', 'Industry', 'Recycler', 'Collector']) {
+    for (final role in [
+      'Household',
+      'Industry',
+      'Recycler',
+      'Collector',
+      'Commercial',
+    ]) {
       state['users'].add({
         'id': state['next']++,
         'role': role,
@@ -20,6 +26,32 @@ void main() {
     }
   });
   const h = 'Household', b = 'Industry', c = 'Collector', r = 'Recycler';
+  for (final buyer in [h, 'Commercial']) {
+    test('$buyer can bid and book its own request, not its own supply', () {
+      final own = act(buyer, 'supply', lot)['supplies'].single;
+      final id = act(b, 'supply', lot)['supplies'].last['id'];
+      final bid = {...lot, 'supplyId': id, 'cost': 10};
+      expect(
+        () => act(buyer, 'bid', {...bid, 'supplyId': own['id']}),
+        throwsFormatException,
+      );
+      expect(act(buyer, 'bid', bid)['offers'].single['status'], 'Pending');
+      final ref = {
+        'demandId': act(buyer, 'demand', lot)['demands'].single['id'],
+      };
+      final parts = act(buyer, 'match', ref)['parts'];
+      expect(parts.single['id'], id);
+      final booking = {...ref, 'parts': parts, 'tripId': -1, 'pickupCost': 20};
+      expect(() => act(r, 'accept', booking), throwsFormatException);
+      final result = act(buyer, 'accept', booking);
+      expect(result['orders'].single['buyerId'], own['owner']);
+      expect(result['offers'].single['status'], 'Allocation changed');
+      expect(
+        () => act(buyer, 'trip', {...lot, 'capacity': 10, 'cost': 10, 'km': 1}),
+        throwsFormatException,
+      );
+    });
+  }
   test(
     'operator isolated rehearsal keeps custody and never joins real stock',
     () {
@@ -78,7 +110,7 @@ void main() {
     expect(act(h, 'renew', ref)['supplies'].length, 2);
     expect(() => act(h, 'renew', ref), throwsFormatException);
     expect(act(h, 'close', {...ref, 'kind': 'supplies'})['supplies'].length, 1);
-    expect(() => act(h, 'demand', lot), throwsFormatException);
+    expect(() => act(c, 'demand', lot), throwsFormatException);
     expect(() => act(h, 'trip', lot), throwsFormatException);
   });
   test('partial lot, seller delivery, role checks, impact exactly once', () {

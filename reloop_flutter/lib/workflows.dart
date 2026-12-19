@@ -3,7 +3,8 @@ part of 'main.dart';
 String estimate(List supplies, String material, int? kg) {
   final prices = [
     for (final lot in supplies)
-      if (lot['material'] == material && lot['kg'] > 0) lot['price'] as int,
+      if (lot['material'] == material && lot['kg'] > 0 && lot['price'] > 0)
+        lot['price'] as int,
   ]..sort();
   if (prices.isEmpty) return 'No active $material asking prices yet.';
   final average = prices.reduce((a, b) => a + b) / prices.length;
@@ -210,10 +211,11 @@ extension _Workflows on _ExchangeState {
                     child: const Text('Decline'),
                   ),
                 if (seller && pending) ...[
-                  OutlinedButton(
-                    onPressed: () => transact('counter', o),
-                    child: const Text('Counter'),
-                  ),
+                  if (o['price'] != 0)
+                    OutlinedButton(
+                      onPressed: () => transact('counter', o),
+                      child: const Text('Counter'),
+                    ),
                   for (final yes in [true, false])
                     TextButton(
                       onPressed: () => update('decideOffer', {
@@ -253,7 +255,7 @@ extension _Workflows on _ExchangeState {
   Widget management(J v, String key) => Wrap(
     spacing: 8,
     children: [
-      if (key == 'supplies')
+      if (key == 'supplies' && v['price'] != 0)
         OutlinedButton(
           onPressed: () => transact('edit', v),
           child: const Text('Edit listing'),
