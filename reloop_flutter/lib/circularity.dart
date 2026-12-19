@@ -18,6 +18,8 @@ String partInfo(J part) {
     part['quality'],
     part['condition'],
     part['reason'],
+    if (part['handlingShare'] != null)
+      'Supplier handling deduction: ₹${part['handlingShare']}',
   ].whereType<String>().where((s) => s.trim().isNotEmpty);
   return details.isEmpty ? '' : '\n${details.join(' · ')}';
 }
@@ -105,6 +107,7 @@ extension _Circularity on _ExchangeState {
         d['localOnly'],
         d['recovery'],
         d['region'],
+        d['deadline'],
       );
       (groups[key] ??= []).add(d);
     }
@@ -156,6 +159,7 @@ extension _Circularity on _ExchangeState {
   Widget dashboard() {
     final notifications = (state['notifications'] as List? ?? [])
         .whereType<String>();
+    final unread = state['unread'] as int?;
     final lots = history.where((x) => x['kg'] > 0).length;
     final pending = offers
         .where(
@@ -180,7 +184,7 @@ extension _Circularity on _ExchangeState {
           lots > 0 ||
           (state['proceeds'] ?? 0) > 0 ||
           simulation)
-        '$lots active lots · ₹${state['proceeds'] ?? 0} gross sales',
+        "$lots active lots · ₹${state['proceeds'] ?? 0} gross sales${(state['handling'] ?? 0) > 0 ? ' · ₹${state['netProceeds']} estimated after handling' : ''}",
       if (buyer || simulation)
         '${(state['demands'] as List).where((d) => mine(d)).length} open requests · $recovery awaiting recovery',
       if (carrier || simulation || pickups > 0 || (state['earnings'] ?? 0) > 0)
@@ -257,13 +261,25 @@ extension _Circularity on _ExchangeState {
             ],
           ),
         ),
-        if (notifications.isNotEmpty)
+        if (notifications.isNotEmpty || (unread ?? 0) > 0)
           ExpansionTile(
             leading: const Icon(Icons.notifications_none),
-            title: Text('Notifications (${notifications.length})'),
+            title: Text('Notifications (${unread ?? notifications.length})'),
+            subtitle: unread == null
+                ? null
+                : Text(unread == 0 ? 'All caught up' : '$unread unread'),
             children: [
-              for (final message in notifications)
-                ListTile(title: Text(message)),
+              if ((unread ?? 0) > 0)
+                TextButton.icon(
+                  onPressed: () => update('markRead'),
+                  icon: const Icon(Icons.done_all),
+                  label: const Text('Mark all as read'),
+                ),
+              ...paged<String>(
+                'Notifications',
+                notifications,
+                (message) => ListTile(title: Text(message)),
+              ),
             ],
           ),
       ],
@@ -291,7 +307,7 @@ extension _Circularity on _ExchangeState {
                 ),
                 const SizedBox(height: 12),
                 const Text(
-                  'Confirm what happened to the delivered material. This records the outcome for the full order.',
+                  'Confirm what happened to the delivered material. Only accepted material counts. Disposal is not recovery.',
                 ),
                 const SizedBox(height: 20),
                 dropdown(
@@ -324,7 +340,9 @@ extension _Circularity on _ExchangeState {
   Widget orderCard(J o) => tile(
     "#${o['id']} · ${o['status']}",
     "${o['material']} · ${o['kg']} kg → ${o['location']}\n${o['trip']} · ₹${o['cost']}${o['score'] == null ? '' : ' · ${o['score']}/100'}\n${(o['parts'] as List).map((p) => "${p['name']}: ${p['kg']} kg${(p['hub'] ?? '') == '' ? '' : ' at ${p['hub']}'}").join(' • ')}${o['method'] != null
-        ? '\nRecovered · ${o['method']}'
+        ? o['method'] == 'Dispose'
+              ? '\nDisposed'
+              : '\nRecovered · ${o['method']}'
         : o['plannedMethod'] == null
         ? ''
         : '\nPlanned · ${o['plannedMethod']}'}",
@@ -332,16 +350,14 @@ extension _Circularity on _ExchangeState {
     button: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (o['status'] == 'Accepted' && o['carrier'] == user['id'])
-          FilledButton(
-            onPressed: () => update('pickup', {'orderId': o['id']}),
-            child: const Text('Confirm pickup'),
-          ),
-        if (o['status'] == 'Collected' && mine(o))
-          FilledButton(
-            onPressed: () => update('deliver', {'orderId': o['id']}),
-            child: const Text('Confirm delivery'),
-          ),
+        if ((o['rejectedKg'] ?? 0) > 0) Text('${o['rejectedKg']} kg rejected'),
+        if (o['expiresAt'] != null &&
+            ['Accepted', 'Failed'].contains(o['status']))
+          Text('Reservation expires: ${localTime(o['expiresAt'])}'),
+        if (o['deadline'] != null)
+          Text('Deadline: ${localTime(o['deadline'])}'),
+        if (o['schedule'] != null) Text('Pickup: ${localTime(o['schedule'])}'),
+        ...handoff(o),
         if (o['status'] == 'Delivered' &&
             mine(o) &&
             o['recoveredAt'] == null &&
@@ -371,12 +387,37 @@ extension _Circularity on _ExchangeState {
   );
 
   Widget passport(J o) {
-    final events = {
-      'Accepted': o['acceptedAt'],
-      'Collected': o['collectedAt'],
-      'Delivered': o['deliveredAt'],
-      'Recovered': o['recoveredAt'],
-    };
+    final events = (o['events'] as List? ?? []).whereType<J>().toList();
+    // Older snapshots carried only the latest timestamp for each step.
+    if (events.isEmpty) {
+      const keys = {
+        'Accepted': 'acceptedAt',
+        'Failed': 'failedAt',
+        'Rescheduled': 'rescheduledAt',
+        'Collected': 'collectedAt',
+        'Delivered': 'deliveredAt',
+        'Cancelled': 'cancelledAt',
+        'Expired': 'expiredAt',
+        'Disputed': 'disputedAt',
+        'Rejected': 'rejectedAt',
+      };
+      for (final entry in keys.entries) {
+        if (o[entry.value] != null || entry.key == o['status']) {
+          events.add({'type': entry.key, 'at': o[entry.value] ?? o['updated']});
+        }
+      }
+      events.sort((a, b) => '${a['at']}'.compareTo('${b['at']}'));
+    }
+    final disposed = o['method'] == 'Dispose';
+    if (o['method'] != null &&
+        !events.any(
+          (e) => const ['Recovered', 'Disposed'].contains(e['type']),
+        )) {
+      events.add({
+        'type': disposed ? 'Disposed' : 'Recovered',
+        'at': o['recoveredAt'],
+      });
+    }
     return Card(
       margin: const EdgeInsets.only(bottom: 14),
       child: Padding(
@@ -404,11 +445,21 @@ extension _Circularity on _ExchangeState {
                   "${p['name']} · ${p['kg']} kg${(p['hub'] ?? '') == '' ? '' : ' · ${p['hub']}'}${partInfo(p)}",
                 ),
               ),
-            for (final e in events.entries)
+            if ((o['rejectedKg'] ?? 0) > 0)
+              Text('${o['rejectedKg']} kg rejected'),
+            for (final key in [
+              'failureReason',
+              'disputeReason',
+              'rejectionReason',
+            ])
+              if (o[key] != null) Text('Reason: ${o[key]}'),
+            for (final event in events)
               timelineStep(
-                e.key,
-                e.value,
-                e.key == 'Recovered' ? o['method'] : null,
+                disposed && event['type'] == 'Recovered'
+                    ? 'Disposed'
+                    : event['type'],
+                event['at'],
+                !disposed && event['type'] == 'Recovered' ? o['method'] : null,
               ),
             if (o['value'] != null) Text("Material value: ₹${o['value']}"),
             if (o['recoveredAt'] != null)
@@ -437,7 +488,7 @@ extension _Circularity on _ExchangeState {
               size: 18,
               color: timestamp == null ? Colors.blueGrey : forest,
             ),
-            if (label != 'Recovered')
+            if (label != 'Recovered' && label != 'Disposed')
               Container(width: 2, height: 36, color: const Color(0xffcce4d3)),
           ],
         ),
@@ -484,7 +535,14 @@ extension _Circularity on _ExchangeState {
       'Repaired': i['repairedKg'],
       'Remanufactured': i['remanufacturedKg'],
       'Recycled': i['recycledKg'],
+      'Refurbished': i['refurbishedKg'] ?? 0,
     }, share: true),
+    if (i['disposedKg'] != null || i['rejectedKg'] != null)
+      tile(
+        'Outside recovery',
+        '${i['disposedKg'] ?? 0} kg disposed · ${i['rejectedKg'] ?? 0} kg rejected',
+        icon: Icons.remove_circle_outline,
+      ),
     chart('Marketplace freight', {
       'Separate pickups': i['baseline'],
       'Booked transport': i['freight'],

@@ -9,9 +9,18 @@ import 'brand.dart';
 import 'city_stub.dart' if (dart.library.js_interop) 'city_web.dart';
 part 'workflows.dart';
 part 'circularity.dart';
+part 'operations.dart';
+part 'hubs.dart';
 
 const qualities = ['Mixed', 'Sorted', 'Ready'];
-const methods = ['Reuse', 'Repair', 'Remanufacture', 'Recycle'];
+const methods = [
+  'Reuse',
+  'Repair',
+  'Remanufacture',
+  'Recycle',
+  'Refurbish',
+  'Dispose',
+];
 
 typedef J = Map<String, dynamic>;
 const kinds = [
@@ -51,7 +60,72 @@ class _ExchangeState extends State<Exchange> {
   String token = '', filter = 'All', role = 'Household';
   String hubFilter = '';
   bool ownOnly = false;
+  final pages = <String, int>{};
+
+  List<Widget> paged<T>(
+    String name,
+    Iterable<T> source,
+    Widget Function(T) item, {
+    bool columns = false,
+  }) {
+    const size = 12;
+    final rows = source.toList(growable: false);
+    final page = (pages[name] ?? 0).clamp(
+      0,
+      rows.isEmpty ? 0 : (rows.length - 1) ~/ size,
+    );
+    final first = page * size;
+    final cards = rows.skip(first).take(size).map(item).toList();
+    final end = first + cards.length;
+    Widget controls() => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          IconButton(
+            tooltip: 'Previous page',
+            onPressed: page == 0
+                ? null
+                : () => setState(() => pages[name] = page - 1),
+            icon: const Icon(Icons.chevron_left),
+          ),
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              '${first + 1}–$end of ${rows.length}',
+              style: const TextStyle(
+                color: forest,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Next page',
+            onPressed: end == rows.length
+                ? null
+                : () => setState(() => pages[name] = page + 1),
+            icon: const Icon(Icons.chevron_right),
+          ),
+        ],
+      ),
+    );
+    return [
+      if (rows.length > size) controls(),
+      ...columns ? responsiveRows(cards) : cards,
+    ];
+  }
+
+  Widget modeAction(String label, IconData icon, VoidCallback activate) {
+    if (MediaQuery.textScalerOf(context).scale(14) > 18 &&
+        MediaQuery.sizeOf(context).width < 620) {
+      return IconButton(tooltip: label, onPressed: activate, icon: Icon(icon));
+    }
+    return TextButton(onPressed: activate, child: Text(label));
+  }
+
   void resetFilters() {
+    pages.clear();
     filter = 'All';
     hubFilter = '';
     ownOnly = false;
@@ -172,6 +246,15 @@ class _ExchangeState extends State<Exchange> {
       }
     }
     final confirmation = switch (a) {
+      'cancel' => 'Order cancelled.',
+      'dispute' => 'Dispute opened.',
+      'failPickup' => 'Pickup reported as failed.',
+      'reject' => 'Delivery rejected.',
+      'reschedule' => 'Pickup rescheduled.',
+      'markRead' => 'Notifications read.',
+      'createHub' => 'Collection hub created.',
+      'joinHub' => 'Lot added to hub.',
+      'leaveHub' => 'Lot removed from hub.',
       'combine' => 'Requests combined.',
       'accept' => 'Order booked. See Orders for pickup.',
       'pickup' => 'Pickup confirmed. The buyer can now confirm delivery.',
@@ -218,13 +301,16 @@ class _ExchangeState extends State<Exchange> {
       onChanged: (v) => change(v!),
     ),
   );
-  Widget title(String t) => Text(
-    t,
-    style: const TextStyle(
-      fontSize: 26,
-      fontWeight: FontWeight.w800,
-      letterSpacing: -.8,
-      color: forest,
+  Widget title(String t) => Semantics(
+    header: true,
+    child: Text(
+      t,
+      style: const TextStyle(
+        fontSize: 26,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -.8,
+        color: forest,
+      ),
     ),
   );
   Widget auth() => Scaffold(
@@ -381,6 +467,8 @@ class _ExchangeState extends State<Exchange> {
         condition = TextEditingController(),
         recovery = TextEditingController();
     final hub = TextEditingController(), delivery = TextEditingController();
+    final details = GlobalKey<FormState>();
+    final extra = <String, dynamic>{};
     String mat = 'PET', msg = '', cadence = 'Once';
     bool scanning = false, allowFallback = false, localOnly = false;
     String grade = supply ? 'Mixed' : 'Any', plan = 'Auto';
@@ -549,6 +637,53 @@ class _ExchangeState extends State<Exchange> {
                 ),
                 field(loc, trip ? 'Destination city' : 'City'),
                 if (trip) field(km, 'Estimated detour (km)', numeric: true),
+                if (!supply)
+                  Form(
+                    key: details,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _ScheduleField(trip ? 'Available from' : 'Deadline', (
+                          v,
+                        ) {
+                          if (v != null) {
+                            extra[trip ? 'availableAt' : 'deadline'] = v;
+                          }
+                        }, optional: true),
+                        if (trip) ...[
+                          const Text(
+                            'Detour costs · optional',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: forest,
+                            ),
+                          ),
+                          const Text(
+                            'Defaults: ₹95/L, 12 km/L and ₹0 overhead.',
+                          ),
+                          const SizedBox(height: 12),
+                          _numberInput(
+                            'Fuel price (₹/L)',
+                            (v) => extra['fuelPrice'] = v,
+                            optional: true,
+                            maximum: 500,
+                          ),
+                          _numberInput(
+                            'Efficiency (km/L)',
+                            (v) => extra['efficiency'] = v,
+                            optional: true,
+                            maximum: 100,
+                          ),
+                          _numberInput(
+                            'Overhead (₹)',
+                            (v) => extra['overhead'] = v,
+                            optional: true,
+                            minimum: 0,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 if (supply) ...[
                   dropdown(
                     ['Once', 'Weekly', 'Monthly'],
@@ -610,7 +745,12 @@ class _ExchangeState extends State<Exchange> {
                         );
                         return;
                       }
+                      if (!supply) {
+                        if (!details.currentState!.validate()) return;
+                        details.currentState!.save();
+                      }
                       Navigator.pop(ctx, {
+                        ...extra,
                         'requestId': DateTime.now().microsecondsSinceEpoch
                             .toString(),
                         'material': mat,
@@ -756,6 +896,47 @@ class _ExchangeState extends State<Exchange> {
                               Text(
                                 "₹${t['cost']} transport${t['id'] > 0 ? ' · ${t['km']} km detour' : ''}",
                               ),
+                            if (t['id'] > 0) ...[
+                              if (t['availableAt'] != null)
+                                Text(
+                                  'Available ${localTime(t['availableAt'])}',
+                                ),
+                              if (t['fuelLitres'] != null) ...[
+                                const Divider(),
+                                const Text(
+                                  'Detour only · estimated',
+                                  style: TextStyle(
+                                    color: forest,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                Text(
+                                  '${t['fuelLitres']} L fuel · ${t['utilization']}% capacity used',
+                                ),
+                                Text(
+                                  'Operating cost ₹${t['operatingCost']} · net ₹${t['net']}',
+                                ),
+                              ],
+                              if (t['dieselKg'] != null)
+                                Text(
+                                  'Diesel scenario: ${t['dieselKg']} kg CO₂ tailpipe (2.64 kg/L)',
+                                ),
+                            ],
+                            if ((t['warning'] ?? '').isNotEmpty &&
+                                t['id'] != -1)
+                              Text(
+                                'Warning: ${t['warning']}',
+                                style: const TextStyle(
+                                  color: Color(0xff944216),
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            if (t['id'] == -1 &&
+                                (int.tryParse(cost) ?? 0) > base)
+                              const Text(
+                                'Warning: Freight exceeds material value',
+                                style: TextStyle(color: Color(0xff944216)),
+                              ),
                             landed(t, base, cost),
                             if (mine(d))
                               FilledButton(
@@ -810,6 +991,7 @@ class _ExchangeState extends State<Exchange> {
       constraints: const BoxConstraints(maxWidth: 1020),
       child: ListView(
         key: PageStorageKey(heading),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: EdgeInsets.all(
           MediaQuery.sizeOf(context).width < 520 ? 14 : 28,
         ),
@@ -831,7 +1013,10 @@ class _ExchangeState extends State<Exchange> {
   );
   // Pair cards only where both columns have room for the listing controls.
   List<Widget> responsiveRows(List<Widget> cards) {
-    if (MediaQuery.sizeOf(context).width < 1140) return cards;
+    if (MediaQuery.sizeOf(context).width < 1140 ||
+        MediaQuery.textScalerOf(context).scale(14) > 21) {
+      return cards;
+    }
     return [
       for (var i = 0; i < cards.length; i += 2)
         Row(
@@ -862,23 +1047,26 @@ class _ExchangeState extends State<Exchange> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (image != null)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: Image.network(
-                Uri.base.resolve('/lots/$image.png').toString(),
-                width: MediaQuery.sizeOf(context).width < 520 ? 52 : 94,
-                fit: BoxFit.cover,
-                semanticLabel: 'Material illustration',
-                errorBuilder: (_, e, t) => const Icon(Icons.recycling),
+          if (MediaQuery.textScalerOf(context).scale(14) <= 21 ||
+              MediaQuery.sizeOf(context).width >= 540) ...[
+            if (image != null)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Image.network(
+                  Uri.base.resolve('/lots/$image.png').toString(),
+                  width: MediaQuery.sizeOf(context).width < 520 ? 52 : 94,
+                  fit: BoxFit.cover,
+                  semanticLabel: 'Material illustration',
+                  errorBuilder: (_, e, t) => const Icon(Icons.recycling),
+                ),
+              )
+            else
+              CircleAvatar(
+                backgroundColor: const Color(0xffe5f4dd),
+                child: Icon(icon, color: forest),
               ),
-            )
-          else
-            CircleAvatar(
-              backgroundColor: const Color(0xffe5f4dd),
-              child: Icon(icon, color: forest),
-            ),
-          const SizedBox(width: 14),
+            const SizedBox(width: 14),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -931,6 +1119,7 @@ class _ExchangeState extends State<Exchange> {
       [
         if (supply) ...[
           dashboard(),
+          if (canCreateHub || batches.isNotEmpty) hubPanel(),
           if (offers.isNotEmpty)
             ExpansionTile(
               key: const PageStorageKey('offers'),
@@ -941,13 +1130,21 @@ class _ExchangeState extends State<Exchange> {
                         o['seller'] == user['id'] ||
                     o['status'] == 'Countered' && mine(o),
               ),
-              children: [for (final o in offers.reversed) offerTile(o)],
+              children: paged<J>(
+                'Offers',
+                offers.reversed.cast<J>(),
+                offerTile,
+              ),
             ),
           if (history.isNotEmpty)
             ExpansionTile(
               key: const PageStorageKey('listingHistory'),
               title: const Text('My listing history'),
-              children: [for (final h in history.reversed) historyTile(h)],
+              children: paged<J>(
+                'History',
+                history.reversed.cast<J>(),
+                historyTile,
+              ),
             ),
           if (!buyer && opportunities().isNotEmpty)
             ExpansionTile(
@@ -977,7 +1174,10 @@ class _ExchangeState extends State<Exchange> {
                   ['All', ...kinds],
                   filter,
                   'Filter by material',
-                  (v) => setState(() => filter = v),
+                  (v) => setState(() {
+                    pages.remove('supplies');
+                    filter = v;
+                  }),
                 ),
               ),
               if (hubs.isNotEmpty || hubFilter.isNotEmpty)
@@ -991,7 +1191,10 @@ class _ExchangeState extends State<Exchange> {
                     ],
                     hubFilter.isEmpty ? 'All hubs' : hubFilter,
                     'Pickup hub',
-                    (v) => setState(() => hubFilter = v == 'All hubs' ? '' : v),
+                    (v) => setState(() {
+                      pages.remove('supplies');
+                      hubFilter = v == 'All hubs' ? '' : v;
+                    }),
                   ),
                 ),
             ],
@@ -999,7 +1202,10 @@ class _ExchangeState extends State<Exchange> {
               padding: const EdgeInsets.only(bottom: 14),
               child: FilterChip(
                 selected: ownOnly,
-                onSelected: (v) => setState(() => ownOnly = v),
+                onSelected: (v) => setState(() {
+                  pages.clear();
+                  ownOnly = v;
+                }),
                 label: const Text('My posts'),
               ),
             ),
@@ -1015,61 +1221,64 @@ class _ExchangeState extends State<Exchange> {
             'No matching posts',
             'Try clearing your filters or publishing a new post.',
           ),
-        ...responsiveRows([
-          for (final v in rows)
-            trip
-                ? tile(
-                    "${v['name']} · ₹${v['cost']}",
-                    "${v['origin'] ?? 'Pickup'} → ${v['location']} · ${v['capacity']} kg available · ${v['km']} km estimated detour",
-                    icon: Icons.local_shipping_outlined,
-                    button: Wrap(
-                      children: [
-                        cityButton(v),
-                        if (mine(v) && v['round'] == null) management(v, key),
-                      ],
-                    ),
-                  )
-                : tile(
-                    "${v['listingTitle'] ?? v['material']}  ·  ${v['kg']} kg",
-                    "${v['name']} • ${v['location']}\n₹${v['price']}/kg  ${v['description'] ?? ''}${listingGrade(v, supply)}\n${[if (v['listingTitle'] != null) v['material'], v['probableSubtype'], v['visibleCondition'], ...?(v['suggestedRecoveryMethods'] as List?)].whereType<String>().where((s) => s.isNotEmpty).join(' · ')}${logistics(v).isEmpty ? '' : '\n${logistics(v)}'}",
-                    image: v['image'],
-                    button: Wrap(
-                      spacing: 8,
-                      children: [
-                        cityButton(v),
-                        if (mine(v) && v['round'] == null) management(v, key),
-                        if (supply &&
-                            (cityDemo || !mine(v)) &&
-                            (buyer || simulation) &&
-                            !offers.any(
-                              (o) =>
-                                  mine(o) &&
-                                  o['supplyId'] == v['id'] &&
-                                  [
-                                    'Pending',
-                                    'Countered',
-                                    'Shortlisted',
-                                  ].contains(o['status']),
-                            ))
-                          OutlinedButton(
-                            onPressed: () => transact('bid', v),
-                            child: const Text('Make offer'),
-                          ),
-                        if (groups[v['id']] case final group?)
-                          TextButton(
-                            onPressed: () => combine(v, group),
-                            child: const Text('Combine requests'),
-                          ),
-                        if (!supply)
-                          TextButton.icon(
-                            icon: const Icon(Icons.hub_outlined),
-                            onPressed: () => match(v),
-                            label: const Text('Match suppliers'),
-                          ),
-                      ],
-                    ),
+        ...paged<J>(
+          key,
+          rows.cast<J>(),
+          (v) => trip
+              ? tile(
+                  "${v['name']} · ₹${v['cost']}",
+                  "${v['origin'] ?? 'Pickup'} → ${v['location']} · ${v['capacity']} kg available · ${v['km']} km estimated detour${logistics(v).isEmpty ? '' : '\n${logistics(v)}'}",
+                  icon: Icons.local_shipping_outlined,
+                  button: Wrap(
+                    children: [
+                      cityButton(v),
+                      if (mine(v) && v['round'] == null) management(v, key),
+                    ],
                   ),
-        ]),
+                )
+              : tile(
+                  "${v['listingTitle'] ?? v['material']}  ·  ${v['kg']} kg",
+                  "${v['name']} • ${v['location']}\n₹${v['price']}/kg  ${v['description'] ?? ''}${listingGrade(v, supply)}\n${[if (v['listingTitle'] != null) v['material'], v['probableSubtype'], v['visibleCondition'], ...?(v['suggestedRecoveryMethods'] as List?)].whereType<String>().where((s) => s.isNotEmpty).join(' · ')}${logistics(v).isEmpty ? '' : '\n${logistics(v)}'}",
+                  image: v['image'],
+                  button: Wrap(
+                    spacing: 8,
+                    children: [
+                      cityButton(v),
+                      if (mine(v) && v['round'] == null) management(v, key),
+                      if (supply &&
+                          v['hubId'] == null &&
+                          (cityDemo || !mine(v)) &&
+                          (buyer || simulation) &&
+                          !offers.any(
+                            (o) =>
+                                mine(o) &&
+                                o['supplyId'] == v['id'] &&
+                                [
+                                  'Pending',
+                                  'Countered',
+                                  'Shortlisted',
+                                ].contains(o['status']),
+                          ))
+                        OutlinedButton(
+                          onPressed: () => transact('bid', v),
+                          child: const Text('Make offer'),
+                        ),
+                      if (groups[v['id']] case final group?)
+                        TextButton(
+                          onPressed: () => combine(v, group),
+                          child: const Text('Combine requests'),
+                        ),
+                      if (!supply)
+                        TextButton.icon(
+                          icon: const Icon(Icons.hub_outlined),
+                          onPressed: () => match(v),
+                          label: const Text('Match suppliers'),
+                        ),
+                    ],
+                  ),
+                ),
+          columns: true,
+        ),
       ],
       action: simulation || supply || (trip ? carrier : buyer)
           ? FilledButton.icon(
@@ -1123,20 +1332,22 @@ class _ExchangeState extends State<Exchange> {
     return LoopShell(
       actions: [
         if (state['host'] == true && !simulation)
-          TextButton(
-            onPressed: () => run(() async {
+          modeAction(
+            live ? 'Judging' : 'Live',
+            live ? Icons.science_outlined : Icons.public,
+            () => run(() async {
               final next = !live;
               state = await send('snapshot', {'live': next});
               live = next;
               resetFilters();
             }),
-            child: Text(live ? 'Judging' : 'Live'),
           ),
-        if (cityDemo)
-          TextButton(onPressed: toggleCity, child: const Text('Exit demo')),
+        if (cityDemo) modeAction('Exit demo', Icons.exit_to_app, toggleCity),
         if (state['locked'] != true && !judging && !cityDemo)
-          TextButton(
-            onPressed: () => run(() async {
+          modeAction(
+            demo ? 'Exit demo' : 'PET demo',
+            demo ? Icons.exit_to_app : Icons.science_outlined,
+            () => run(() async {
               final target = !demo;
               final data = await send(target ? 'seed' : 'snapshot', {
                 'demo': target,
@@ -1145,7 +1356,6 @@ class _ExchangeState extends State<Exchange> {
               resetFilters();
               state = data;
             }),
-            child: Text(demo ? 'Exit demo' : 'PET demo'),
           ),
         IconButton(
           tooltip: 'Refresh',
@@ -1223,7 +1433,7 @@ class _ExchangeState extends State<Exchange> {
                 'No orders yet',
                 'Match suppliers under Demand or accept an offer.',
               ),
-            for (final o in orders.reversed) orderCard(o),
+            ...paged<J>('Orders', orders.reversed.cast<J>(), orderCard),
           ],
         ),
         page(
@@ -1259,7 +1469,11 @@ class _ExchangeState extends State<Exchange> {
                 }, unit: '₹'),
               ]),
             ],
-            for (final o in done.toList().reversed) passport(o),
+            ...paged<J>(
+              'Passports',
+              done.toList().reversed.cast<J>(),
+              passport,
+            ),
           ],
         ),
       ],
@@ -1269,7 +1483,7 @@ class _ExchangeState extends State<Exchange> {
   @override
   Widget build(BuildContext context) => Column(
     children: [
-      if (judging && !cityDemo)
+      if ((judging && !cityDemo) || state['practiceGroup'] == true)
         const Material(
           color: forest,
           child: SafeArea(

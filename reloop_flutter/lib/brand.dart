@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 const mint = Color(0xffd5f7c5);
 const forest = Color(0xff104e3c);
@@ -33,6 +34,7 @@ ThemeData loopTheme() => ThemeData(
     ),
   ),
   inputDecorationTheme: InputDecorationTheme(
+    errorMaxLines: 4,
     filled: true,
     fillColor: Colors.white,
     border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
@@ -67,108 +69,149 @@ class _LoopShellState extends State<LoopShell> {
     Icons.receipt_long,
     Icons.eco_outlined,
   ];
+  final shortcutFocus = FocusNode(skipTraversal: true);
+  @override
+  void dispose() {
+    shortcutFocus.dispose();
+    super.dispose();
+  }
+
   void select(int i) {
-    FocusManager.instance.primaryFocus?.unfocus();
+    shortcutFocus.requestFocus();
     setState(() => index = i);
   }
 
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 860;
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: forest,
-        foregroundColor: Colors.white,
-        actionsIconTheme: const IconThemeData(color: Colors.white),
-        actionsPadding: const EdgeInsets.only(right: 4),
-        titleSpacing: 20,
-        title: const FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.all_inclusive, size: 34),
-              SizedBox(width: 8),
-              Text(
-                'ReLoop',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -1,
+    const digits = [
+      LogicalKeyboardKey.digit1,
+      LogicalKeyboardKey.digit2,
+      LogicalKeyboardKey.digit3,
+      LogicalKeyboardKey.digit4,
+      LogicalKeyboardKey.digit5,
+    ];
+    return CallbackShortcuts(
+      bindings: {
+        for (var i = 0; i < tabs.length; i++)
+          SingleActivator(digits[i], alt: true): () => select(i),
+      },
+      child: Focus(
+        autofocus: true,
+        focusNode: shortcutFocus,
+        child: Scaffold(
+          appBar: AppBar(
+            backgroundColor: forest,
+            foregroundColor: Colors.white,
+            actionsIconTheme: const IconThemeData(color: Colors.white),
+            actionsPadding: const EdgeInsets.only(right: 4),
+            titleSpacing: MediaQuery.sizeOf(context).width < 420 ? 8 : 20,
+            title:
+                MediaQuery.sizeOf(context).width < 420 &&
+                    widget.actions.length > 3
+                ? const Icon(
+                    Icons.all_inclusive,
+                    semanticLabel: 'ReLoop',
+                    size: 32,
+                  )
+                : const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.all_inclusive, size: 34),
+                        SizedBox(width: 8),
+                        Text(
+                          'ReLoop',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -1,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+            actions: [
+              TextButtonTheme(
+                data: TextButtonThemeData(
+                  style: TextButton.styleFrom(foregroundColor: mint),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: widget.actions,
                 ),
               ),
             ],
           ),
-        ),
-        actions: [
-          TextButtonTheme(
-            data: TextButtonThemeData(
-              style: TextButton.styleFrom(foregroundColor: mint),
-            ),
+          body: SafeArea(
             child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: widget.actions,
-            ),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: Row(
-          children: [
-            if (wide)
-              SizedBox(
-                width: 206,
-                child: Material(
-                  color: const Color(0xffedf5eb),
-                  child: ListView(
-                    padding: const EdgeInsets.all(14),
-                    children: [
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(14, 22, 0, 12),
-                        child: Text(
-                          'MARKETPLACE',
-                          style: TextStyle(
-                            letterSpacing: 1.4,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: forest,
+              children: [
+                if (wide)
+                  SizedBox(
+                    width: MediaQuery.textScalerOf(context).scale(14) > 20
+                        ? 284
+                        : 206,
+                    child: Material(
+                      color: const Color(0xffedf5eb),
+                      child: ListView(
+                        padding: const EdgeInsets.all(14),
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.fromLTRB(14, 22, 0, 12),
+                            child: Text(
+                              'MARKETPLACE',
+                              style: TextStyle(
+                                letterSpacing: 1.4,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: forest,
+                              ),
+                            ),
                           ),
-                        ),
+                          for (int i = 0; i < 5; i++)
+                            ListTile(
+                              leading: Icon(icons[i]),
+                              title: Text(tabs[i]),
+                              selected: index == i,
+                              selectedTileColor: const Color(0xffcdebc2),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              onTap: () => select(i),
+                            ),
+                        ],
                       ),
-                      for (int i = 0; i < 5; i++)
-                        ListTile(
-                          leading: Icon(icons[i]),
-                          title: Text(tabs[i]),
-                          selected: index == i,
-                          selectedTileColor: const Color(0xffcdebc2),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          onTap: () => select(i),
-                        ),
+                    ),
+                  ),
+                Expanded(
+                  child: IndexedStack(
+                    index: index,
+                    sizing: StackFit.expand,
+                    children: [
+                      for (final (i, page) in widget.pages.indexed)
+                        ExcludeFocus(excluding: i != index, child: page),
                     ],
                   ),
                 ),
-              ),
-            Expanded(
-              child: IndexedStack(
-                index: index,
-                sizing: StackFit.expand,
-                children: widget.pages,
-              ),
-            ),
-          ],
-        ),
-      ),
-      bottomNavigationBar: wide
-          ? null
-          : NavigationBar(
-              selectedIndex: index,
-              onDestinationSelected: select,
-              destinations: [
-                for (int i = 0; i < 5; i++)
-                  NavigationDestination(icon: Icon(icons[i]), label: tabs[i]),
               ],
             ),
+          ),
+          bottomNavigationBar: wide
+              ? null
+              : NavigationBar(
+                  selectedIndex: index,
+                  onDestinationSelected: select,
+                  destinations: [
+                    for (int i = 0; i < 5; i++)
+                      NavigationDestination(
+                        tooltip: '${tabs[i]} · Alt + ${i + 1}',
+                        icon: Icon(icons[i]),
+                        label: tabs[i],
+                      ),
+                  ],
+                ),
+        ),
+      ),
     );
   }
 }

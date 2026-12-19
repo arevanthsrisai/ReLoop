@@ -13,7 +13,7 @@ String estimate(List supplies, String material, int? kg) {
 extension _Workflows on _ExchangeState {
   List get offers => state['offers'] ?? [];
   List get history => state['history'] ?? [];
-  bool mine(J v) => v['owner'] == user['id'];
+  bool mine(J v) => user['id'] != null && v['owner'] == user['id'];
   Future<void> transact(String action, J v, {String? kind}) async {
     final profile = action == 'profile',
         bid = action == 'bid',
@@ -265,6 +265,10 @@ extension _Workflows on _ExchangeState {
     ],
   );
   String logistics(J v) => [
+    if (v['deadline'] != null) 'Deadline: ${localTime(v['deadline'])}',
+    if (v['availableAt'] != null) 'Available: ${localTime(v['availableAt'])}',
+    if (v['fuelPrice'] != null)
+      '₹${v['fuelPrice']}/L · ${v['efficiency']} km/L · ₹${v['overhead']} overhead',
     if ((v['hub'] ?? '') != '') 'Hub: ${v['hub']}',
     if ((v['cadence'] ?? 'Once') != 'Once') v['cadence'],
     if ((v['deliveryCost'] ?? 0) > 0) 'Seller delivery ₹${v['deliveryCost']}',
