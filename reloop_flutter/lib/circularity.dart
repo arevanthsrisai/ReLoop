@@ -24,7 +24,7 @@ String partInfo(J part) {
   return details.isEmpty ? '' : '\n${details.join(' · ')}';
 }
 
-Widget landed(J option, int base, String cost) {
+Widget landed(BuildContext context, J option, int base, String cost) {
   final quoted = option['cost'] as int;
   final fee = option['id'] == -1 ? int.tryParse(cost) : quoted;
   if (fee == null || fee <= 0) return const SizedBox.shrink();
@@ -46,7 +46,7 @@ Widget landed(J option, int base, String cost) {
                 ? 'On budget'
                 : '₹${delta.abs()} ${delta < 0 ? 'over' : 'under'} budget',
             style: TextStyle(
-              color: delta < 0 ? const Color(0xff944216) : forest,
+              color: delta < 0 ? context.caution : context.accent,
             ),
           ),
       ],
@@ -371,13 +371,13 @@ extension _Circularity on _ExchangeState {
     button: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (['Accepted', 'Collected', 'Delivered'].contains(o['status']))
+        if (o['handoverSteps']==null && ['Accepted', 'Collected', 'Delivered'].contains(o['status']))
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: LinearProgressIndicator(
               minHeight: 6,
               borderRadius: BorderRadius.circular(4),
-              backgroundColor: const Color(0xffe5f1e1),
+              backgroundColor: context.soft,
               value: o['method'] != null
                   ? 1
                   : o['status'] == 'Delivered'
@@ -429,10 +429,7 @@ extension _Circularity on _ExchangeState {
                 stops: stops,
               );
             } else {
-              showDirectionsMenu(
-                o['destGeo'] as J?,
-                o['location'] as String?,
-              );
+              showDirectionsMenu(o['destGeo'] as J?, o['location'] as String?);
             }
           },
         ),
@@ -497,8 +494,8 @@ extension _Circularity on _ExchangeState {
           children: [
             Text(
               "Material passport #${o['id']}",
-              style: const TextStyle(
-                color: forest,
+              style: TextStyle(
+                color: context.accent,
                 fontWeight: FontWeight.bold,
                 fontSize: 18,
               ),
@@ -556,10 +553,14 @@ extension _Circularity on _ExchangeState {
                   ? Icons.radio_button_unchecked
                   : Icons.check_circle,
               size: 18,
-              color: timestamp == null ? Colors.blueGrey : forest,
+              color: timestamp == null ? context.subdued : context.accent,
             ),
             if (label != 'Recovered' && label != 'Disposed')
-              Container(width: 2, height: 36, color: const Color(0xffcce4d3)),
+              Container(
+                width: 2,
+                height: 36,
+                color: context.palette.outlineVariant,
+              ),
           ],
         ),
         const SizedBox(width: 10),
@@ -577,7 +578,7 @@ extension _Circularity on _ExchangeState {
                   date == null
                       ? 'Not recorded'
                       : '${date.toString().substring(0, 16)} local time',
-                  style: const TextStyle(color: Color(0xff456354)),
+                  style: TextStyle(color: context.subdued),
                 ),
               ],
             ),

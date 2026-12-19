@@ -54,9 +54,9 @@ extension _DemoGuide on _ExchangeState {
     'Opportunities' => 'Compare estimated earnings with distance. Inspect a cluster and check each stop before requesting consent. Transportation pays a fee; aggregation means buying the stock first.',
     'Trips' =>
       isCollector
-          ? 'Offer transport with your available capacity. Review proposals here, open directions and confirm each pickup. The buyer confirms delivery.'
+          ? 'Offer transport with your available capacity. Scan each supplier’s pickup QR, then scan the buyer’s delivery QR. Check the amount before confirming.'
           : 'Compare where vehicles start and finish, then check the spare capacity and detour. A route is an offer of transport, not a confirmed booking.',
-    'Orders' => 'Open an order to check its stops. The carrier confirms pickup, the buyer confirms delivery, then records what was recovered. A delivery alone does not count as recovery.',
+    'Orders' => 'Open an order to check its stops. Suppliers show pickup codes and buyers show delivery codes. The person moving the material scans. For direct pickup or delivery, one exchange completes both steps. A delivery alone does not count as recovery.',
     'Impact' =>
       isCollector
           ? 'Compare completed trips with estimated earnings in Opportunities. Transport fees and resale proceeds represent different ways of earning.'
@@ -83,7 +83,7 @@ extension _DemoGuide on _ExchangeState {
         icon: Icon(
           Icons.help_outline,
           size: 18,
-          color: forest.withValues(alpha: 0.8),
+          color: context.accent.withValues(alpha: 0.8),
         ),
         tooltip: title,
         onPressed: () {
@@ -93,7 +93,11 @@ extension _DemoGuide on _ExchangeState {
               scrollable: true,
               title: Row(
                 children: [
-                  const Icon(Icons.lightbulb_outline, color: forest, size: 20),
+                  Icon(
+                    Icons.lightbulb_outline,
+                    color: context.accent,
+                    size: 20,
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(title, style: const TextStyle(fontSize: 17)),
@@ -126,7 +130,7 @@ extension _DemoGuide on _ExchangeState {
     final current = steps[idx];
 
     return Card(
-      color: mint.withValues(alpha: 0.55),
+      color: context.soft,
       margin: const EdgeInsets.only(bottom: 12),
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -135,14 +139,14 @@ extension _DemoGuide on _ExchangeState {
           children: [
             Row(
               children: [
-                const Icon(Icons.explore_outlined, size: 18, color: forest),
+                Icon(Icons.explore_outlined, size: 18, color: context.accent),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     'Demo Guide (${role == 'Household' ? 'Individual' : role}) · Step ${idx + 1} of ${steps.length}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.w700,
-                      color: forest,
+                      color: context.accent,
                     ),
                   ),
                 ),

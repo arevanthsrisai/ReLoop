@@ -13,6 +13,7 @@ part 'store.dart';
 part 'recurring.dart';
 part 'hubs.dart';
 part 'operations.dart';
+part 'handover.dart';
 part 'recovery.dart';
 part 'hyderabad.dart';
 part 'geo.dart';
@@ -510,7 +511,14 @@ J apply(J s, String action, J p) {
         !DateTime.parse(o['expiresAt']).isAfter(now))
       o['status'] = 'Expired';
   }
-  final custody = operate(s, action, p, scope, uid, demo, now);
+  J? receipt;
+  if (_transferActions.contains(action)) {
+    final order = getRow('orders', p['orderId']);
+    final result = transfer(order,action,p,uid,now,demo);
+    if (action != 'confirmTransfer' || result.containsKey('error')) return result;
+    receipt = result;
+  }
+  final custody = receipt != null || operate(s, action, p, scope, uid, demo, now);
   // A carrier claim, like an agreed offer, has no demand or trip to restore.
   void reservePickup(J x, {J? offer}) {
     final buyer = offer == null ? uid : (offer['buyerId'] ?? offer['owner']);
@@ -1929,6 +1937,7 @@ J apply(J s, String action, J p) {
   ];
   return {
     'hubs': hubs,
+    if (receipt != null) 'confirmedTransfer': receipt,
     'unread': notices.where((n) => !seen.contains(hash(n))).length,
     'user': profile(user),
     ..._metrics(rows('orders'), uid),
@@ -2004,7 +2013,7 @@ J apply(J s, String action, J p) {
               x['carrier'] == uid ||
               x['parts'].any((v) => v['owner'] == uid || v['hubOwner'] == uid),
         )
-        .map((x) => _passport(orderView(x, uid, now)))
+        .map((x) => _passport(orderView(x, uid, now, practice: demo)))
         .toList(),
   };
 }

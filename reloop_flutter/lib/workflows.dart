@@ -1,9 +1,10 @@
 part of 'main.dart';
 
-String estimate(List supplies, String material, int? kg, [String unit='kg']) {
+String estimate(List supplies, String material, int? kg, [String unit = 'kg']) {
   final prices = [
     for (final lot in supplies)
-      if ((lot['unit']??'kg')==unit && categoryOf(lot['material']) == categoryOf(material) &&
+      if ((lot['unit'] ?? 'kg') == unit &&
+          categoryOf(lot['material']) == categoryOf(material) &&
           lot['kg'] > 0 &&
           lot['price'] > 0)
         lot['price'] as int,
@@ -46,8 +47,7 @@ extension _Workflows on _ExchangeState {
     };
     final values = <String, String>{
       if (profile) ...{'name': user['name'], 'location': user['location']},
-      if (bid || edit || proposeSale)
-        'kg': '${initialKg ?? v['kg']}',
+      if (bid || edit || proposeSale) 'kg': '${initialKg ?? v['kg']}',
       if (bid || edit || counter || proposeSale)
         'price': '${initialPrice ?? v['price']}',
       if (bid || proposeSale) 'cost': '${initialCost ?? 0}',
@@ -64,22 +64,30 @@ extension _Workflows on _ExchangeState {
         initialDeliveryMethod ??
         (v['deliveryMethod'] as String? ?? 'Buyer pickup');
     var selectedTripId =
-        initialTripId ?? (v['tripId'] as int?) ?? (trips.isNotEmpty ? trips.first['id'] as int : -1);
+        initialTripId ??
+        (v['tripId'] as int?) ??
+        (trips.isNotEmpty ? trips.first['id'] as int : -1);
     final myMatchingSupplies = proposeSale
         ? ((state['supplies'] as List?) ?? [])
-            .cast<J>()
-            .where(
-              (s) =>
-                  mine(s) && (s['unit']??'kg')==(v['unit']??'kg') &&
-                  (s['kg'] as int? ?? 0) > 0 &&
-                  categoryOf(s['material']) == categoryOf(v['material']),
-            )
-            .toList()
+              .cast<J>()
+              .where(
+                (s) =>
+                    mine(s) &&
+                    (s['unit'] ?? 'kg') == (v['unit'] ?? 'kg') &&
+                    (s['kg'] as int? ?? 0) > 0 &&
+                    categoryOf(s['material']) == categoryOf(v['material']),
+              )
+              .toList()
         : <J>[];
-    int? selectedSupplyId = initialSupplyId ??
-        (myMatchingSupplies.isNotEmpty ? myMatchingSupplies.first['id'] as int : null);
+    int? selectedSupplyId =
+        initialSupplyId ??
+        (myMatchingSupplies.isNotEmpty
+            ? myMatchingSupplies.first['id'] as int
+            : null);
     final form = GlobalKey<FormState>();
-    J? profileGeo = profile && user['geo'] is J ? J.from(user['geo'] as J) : null;
+    J? profileGeo = profile && user['geo'] is J
+        ? J.from(user['geo'] as J)
+        : null;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -151,8 +159,7 @@ extension _Workflows on _ExchangeState {
                             ),
                           ),
                       ],
-                      onChanged: (val) =>
-                          refresh(() => selectedSupplyId = val),
+                      onChanged: (val) => refresh(() => selectedSupplyId = val),
                     ),
                   ],
                   if (bid || proposeSale || counter) ...[
@@ -172,23 +179,31 @@ extension _Workflows on _ExchangeState {
                           value: 'Seller delivery',
                           child: Text('Seller delivery'),
                         ),
-                        if (trips.isNotEmpty && (v['unit']??'kg')=='kg')
+                        if (trips.isNotEmpty && (v['unit'] ?? 'kg') == 'kg')
                           const DropdownMenuItem(
                             value: 'Collector',
-                            child: Text('Collection through available collector'),
+                            child: Text(
+                              'Collection through available collector',
+                            ),
                           ),
                       ],
                       onChanged: (val) {
                         if (val == null) return;
                         refresh(() {
                           deliveryMethod = val;
-                          if (val == 'Collector' && selectedTripId <= 0 && trips.isNotEmpty) {
+                          if (val == 'Collector' &&
+                              selectedTripId <= 0 &&
+                              trips.isNotEmpty) {
                             selectedTripId = trips.first['id'] as int;
                           }
                           if (val == 'Collector' && selectedTripId > 0) {
-                            final t = trips.where((e) => e['id'] == selectedTripId).firstOrNull;
+                            final t = trips
+                                .where((e) => e['id'] == selectedTripId)
+                                .firstOrNull;
                             if (t != null) values['cost'] = '${t['cost']}';
-                          } else if (val == 'Buyer pickup' && (values['cost'] == null || values['cost']!.isEmpty)) {
+                          } else if (val == 'Buyer pickup' &&
+                              (values['cost'] == null ||
+                                  values['cost']!.isEmpty)) {
                             values['cost'] = '0';
                           }
                         });
@@ -198,7 +213,8 @@ extension _Workflows on _ExchangeState {
                       const SizedBox(height: 12),
                       DropdownButtonFormField<int>(
                         isExpanded: true,
-                        initialValue: trips.any((t) => t['id'] == selectedTripId)
+                        initialValue:
+                            trips.any((t) => t['id'] == selectedTripId)
                             ? selectedTripId
                             : trips.first['id'] as int,
                         decoration: const InputDecoration(
@@ -217,7 +233,9 @@ extension _Workflows on _ExchangeState {
                           if (val == null) return;
                           refresh(() {
                             selectedTripId = val;
-                            final t = trips.where((e) => e['id'] == val).firstOrNull;
+                            final t = trips
+                                .where((e) => e['id'] == val)
+                                .firstOrNull;
                             if (t != null) values['cost'] = '${t['cost']}';
                           });
                         },
@@ -292,8 +310,8 @@ extension _Workflows on _ExchangeState {
                       padding: const EdgeInsets.only(top: 16),
                       child: Text(
                         'Material total: ₹${(int.tryParse(values['kg'] ?? '${v['kg']}') ?? 0) * (int.tryParse(values['price'] ?? '0') ?? 0)}',
-                        style: const TextStyle(
-                          color: forest,
+                        style: TextStyle(
+                          color: context.accent,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
@@ -359,10 +377,7 @@ extension _Workflows on _ExchangeState {
     });
   }
 
-  Future<void> showBuyerMatchesDialog(
-    J supply,
-    List<J> initialMatches,
-  ) async {
+  Future<void> showBuyerMatchesDialog(J supply, List<J> initialMatches) async {
     var sortBy = 'net';
     await showDialog<void>(
       context: context,
@@ -388,9 +403,7 @@ extension _Workflows on _ExchangeState {
               if (na != null && nb != null && na != nb) return nb.compareTo(na);
               if (na != null && nb == null) return -1;
               if (na == null && nb != null) return 1;
-              return (b['grossValue'] as int).compareTo(
-                a['grossValue'] as int,
-              );
+              return (b['grossValue'] as int).compareTo(a['grossValue'] as int);
             });
           return AlertDialog(
             scrollable: true,
@@ -420,7 +433,8 @@ extension _Workflows on _ExchangeState {
                           ChoiceChip(
                             label: Text(entry.value),
                             selected: sortBy == entry.key,
-                            onSelected: (_) => refresh(() => sortBy = entry.key),
+                            onSelected: (_) =>
+                                refresh(() => sortBy = entry.key),
                           ),
                       ],
                     ),
@@ -440,9 +454,9 @@ extension _Workflows on _ExchangeState {
                                 children: [
                                   Text(
                                     '${b['buyerName']} · ${b['buyerRole']}',
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontWeight: FontWeight.bold,
-                                      color: forest,
+                                      color: context.accent,
                                     ),
                                   ),
                                   Chip(
@@ -469,9 +483,9 @@ extension _Workflows on _ExchangeState {
                                 b['netEarnings'] != null
                                     ? 'Estimated net earnings: ₹${b['netEarnings']}'
                                     : 'Estimated net earnings: Unknown transport (₹${b['grossValue']} gross)',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontWeight: FontWeight.w700,
-                                  color: forest,
+                                  color: context.accent,
                                 ),
                               ),
                               const SizedBox(height: 8),
@@ -486,16 +500,18 @@ extension _Workflows on _ExchangeState {
                                       'buyerName': b['buyerName'],
                                       'material': b['material'],
                                       'kg': b['requiredKg'],
-                                      'unit':b['unit']??'kg',
+                                      'unit': b['unit'] ?? 'kg',
                                       'price': b['offeredPrice'],
                                     },
                                     initialSupplyId: supply['id'] as int,
                                     initialKg: b['bookableKg'] as int,
                                     initialPrice: b['offeredPrice'] as int,
-                                    initialDeliveryMethod:
-                                        b['tripId'] != null ? 'Collector' : 'Buyer pickup',
+                                    initialDeliveryMethod: b['tripId'] != null
+                                        ? 'Collector'
+                                        : 'Buyer pickup',
                                     initialTripId: b['tripId'] as int?,
-                                    initialCost: (b['transportCost'] as int?) ?? 0,
+                                    initialCost:
+                                        (b['transportCost'] as int?) ?? 0,
                                   );
                                 },
                                 child: const Text('Send selling proposal'),
@@ -524,11 +540,16 @@ extension _Workflows on _ExchangeState {
     final isSellProposal = o['direction'] == 'sell';
     final seller = (o['sellerId'] ?? o['seller']) == user['id'];
     final pending = o['status'] == 'Pending';
-    final awaiting = o['awaitingParty'] ??
+    final awaiting =
+        o['awaitingParty'] ??
         (o['status'] == 'Countered'
             ? (o['buyerId'] ?? o['owner'])
             : (o['sellerId'] ?? o['seller']));
-    final activeStatus = ['Pending', 'Shortlisted', 'Countered'].contains(o['status']);
+    final activeStatus = [
+      'Pending',
+      'Shortlisted',
+      'Countered',
+    ].contains(o['status']);
     final canRespond = activeStatus && awaiting == user['id'];
     final total = o['totalValue'] ?? ((o['kg'] as int) * (o['price'] as int));
     return tile(
@@ -643,8 +664,8 @@ extension _Workflows on _ExchangeState {
           children: [
             Text(
               heading,
-              style: const TextStyle(
-                color: forest,
+              style: TextStyle(
+                color: context.accent,
                 fontWeight: FontWeight.bold,
                 fontSize: 18,
               ),
@@ -666,8 +687,8 @@ extension _Workflows on _ExchangeState {
                 value: max > 0 ? e.value / max : 0,
                 semanticsLabel: e.key,
                 minHeight: 10,
-                backgroundColor: const Color(0xffe5f1e1),
-                color: forest,
+                backgroundColor: context.soft,
+                color: context.accent,
                 borderRadius: BorderRadius.circular(5),
               ),
             ],

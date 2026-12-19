@@ -65,57 +65,66 @@ void main() {
 
   bool act(int uid, String action, [J args = const {}, DateTime? at]) =>
       operate(state, action, {...ref, ...args}, 0, uid, false, at ?? now);
-  String issue(int uid, String stage) {
-    expect(act(uid, 'issueCode', {'stage': stage}), isTrue);
-    return orderView(order, uid, now)['handoffCode'];
+  J issue(int uid, String stage, {int quantity = 10}) {
+    final args = {
+      'leg': stage == 'pickup' ? 'pickup:$uid' : 'delivery',
+      'quantity': quantity,
+    };
+    final ticket = transfer(order, 'issueTransfer', args, uid, now, false);
+    return {...args, ...ticket, 'code': ticket['qr']};
   }
 
-  test('multi-lot code belongs to buyer; codes expire and rotate', () {
-    order['parts'].first['kg'] = 7;
-    order['parts'].add({'id': 8, 'owner': other, 'kg': 3});
-    for (final uid in [other, seller, carrier]) {
+  J confirm(J args, [DateTime? at]) =>
+      transfer(order, 'confirmTransfer', args, carrier, at ?? now, false);
+  test(
+    'separate supplier receipts, rotation, expiry and one consolidated delivery',
+    () {
+      order['parts'].first['kg'] = 7;
+      order['parts'].add({'id': 8, 'owner': other, 'kg': 3});
+      expect(() => issue(buyer, 'pickup'), throwsFormatException);
+      expect(() => issue(carrier, 'deliver'), throwsFormatException);
+      final first = issue(seller, 'pickup', quantity: 7);
+      final next = issue(seller, 'pickup', quantity: 7);
+      final second = issue(other, 'pickup', quantity: 3);
+      expect(next['qr'], isNot(first['qr']));
+      expect(confirm(first), contains('error'));
       expect(
-        () => act(uid, 'issueCode', {'stage': 'pickup'}),
+        () => confirm(next, now.add(const Duration(minutes: 10))),
         throwsFormatException,
       );
-    }
-    expect(
-      () => act(buyer, 'issueCode', {'stage': 'deliver'}),
-      throwsFormatException,
-    );
-    final first = issue(buyer, 'pickup');
-    final next = issue(buyer, 'pickup');
-    expect(next, isNot(first));
-    expect(
-      () => act(carrier, 'pickup', {'code': first}),
-      throwsFormatException,
-    );
-    final later = now.add(const Duration(minutes: 10));
-    expect(orderView(order, buyer, later), isNot(contains('handoffCode')));
-    expect(
-      () => act(carrier, 'pickup', {'code': next}, later),
-      throwsFormatException,
-    );
-    expect(order['status'], 'Accepted');
-  });
-
-  test('handoff throttles guesses and issuer can replace a locked code', () {
+      confirm(next);
+      expect(order['status'], 'Accepted');
+      expect(() => confirm(next), throwsFormatException);
+      expect(() => act(buyer, 'cancel'), throwsFormatException);
+      expect(() => act(carrier, 'failPickup'), throwsFormatException);
+      confirm(second);
+      expect(order['status'], 'Collected');
+      final split = issue(buyer, 'deliver', quantity: 4);
+      confirm(split);
+      expect(order['status'], 'Collected');
+      expect(() => act(buyer, 'reject'), throwsFormatException);
+      expect(
+        () => call(buyer, 'recover', {'method': 'Recycle'}),
+        throwsFormatException,
+      );
+      confirm(issue(buyer, 'deliver', quantity: 6));
+      expect(order['status'], 'Delivered');
+      expect(order['transfers'], hasLength(4));
+      expect(state['supplies'].first['kg'], 2);
+      expect(state['demands'].first['kg'], 3);
+      expect(state['trips'].first['capacity'], 4);
+    },
+  );
+  test('persistent attempt budget and issuer rotation', () {
     final first = issue(seller, 'pickup');
-    for (var i = 0; i < 5; ++i) {
-      expect(
-        () => act(carrier, 'pickup', {'code': '000000'}),
-        throwsFormatException,
-      );
+    for (var i = 0; i < 5; i++) {
+      expect(confirm({...first, 'code': 'wrong'}), contains('error'));
     }
-    expect(
-      () => act(carrier, 'pickup', {'code': first}),
-      throwsFormatException,
-    );
-    act(carrier, 'pickup', {'code': issue(seller, 'pickup')});
+    expect(() => confirm(first), throwsFormatException);
+    confirm(issue(seller, 'pickup'));
     expect(order['status'], 'Collected');
   });
-
-  test('old and practice orders retain code-free custody and role checks', () {
+  test('no legacy code bypass; practice remains isolated', () {
     expect(act(buyer, 'recover'), isFalse);
     expect(
       () => operate(state, 'pickup', ref, 99, carrier, true, now),
@@ -125,10 +134,10 @@ void main() {
       () => operate(state, 'pickup', ref, 0, buyer, true, now),
       throwsFormatException,
     );
-    expect(operate(state, 'pickup', ref, 0, carrier, true, now), isTrue);
     order.remove('secureHandoff');
-    expect(act(buyer, 'deliver'), isTrue);
-    expect(order['status'], 'Delivered');
+    expect(() => act(carrier, 'pickup'), throwsFormatException);
+    expect(operate(state, 'pickup', ref, 0, carrier, true, now), isTrue);
+    expect(operate(state, 'deliver', ref, 0, buyer, true, now), isTrue);
   });
 
   void checkStock(int stock, int demand, int capacity) {
@@ -172,10 +181,7 @@ void main() {
       expect(order['status'], 'Failed');
       expect(order['failureReason'], 'No access');
       checkStock(2, 3, 4);
-      expect(
-        () => act(carrier, 'pickup', {'code': code}),
-        throwsFormatException,
-      );
+      expect(() => confirm(code), throwsFormatException);
       for (final invalid in [
         'tomorrow',
         '2026-12-18T10:00Z',
@@ -195,11 +201,8 @@ void main() {
         DateTime.utc(2026, 12, 20, 1).toIso8601String(),
       );
       expect(order, isNot(contains('expiresAt')));
-      expect(
-        () => act(carrier, 'pickup', {'code': code}),
-        throwsFormatException,
-      );
-      act(carrier, 'pickup', {'code': issue(seller, 'pickup')});
+      expect(() => confirm(code), throwsFormatException);
+      confirm(issue(seller, 'pickup'));
       expect(() => act(buyer, 'cancel'), throwsFormatException);
       checkStock(2, 3, 4);
     },
@@ -209,19 +212,22 @@ void main() {
     final deadline = now.add(const Duration(minutes: 1));
     order['expiresAt'] = deadline.toIso8601String();
     final code = issue(seller, 'pickup');
-    expect(orderView(order, seller, now)['codeExpiresAt'], order['expiresAt']);
+    expect(code['expiresAt'], order['expiresAt']);
     expect(orderView(order, seller, deadline), isNot(contains('handoffCode')));
-    act(carrier, 'pickup', {'code': code});
-    final delivery = issue(carrier, 'deliver');
+    confirm(code);
+    final delivery = issue(buyer, 'deliver');
     expireOrders(state, 0, deadline);
-    act(buyer, 'deliver', {'code': delivery}, deadline);
+    confirm(delivery, deadline);
     expect(order['status'], 'Delivered');
   });
 
   test('expiry sweep removes stale secrets without expiring legacy stock', () {
     final code = issue(seller, 'pickup');
     expireOrders(state, 0, now.add(const Duration(minutes: 11)));
-    expect(jsonEncode(order), isNot(contains('"$code"')));
+    expect(
+      () => confirm(code, now.add(const Duration(minutes: 11))),
+      throwsFormatException,
+    );
     expect(order['status'], 'Accepted');
   });
 
@@ -293,7 +299,7 @@ void main() {
 
   test('rejection records all collected kg without restocking or recovery', () {
     order['status'] = 'Collected';
-    issue(carrier, 'deliver');
+    issue(buyer, 'deliver');
     expect(() => act(carrier, 'reject'), throwsFormatException);
     expect(act(buyer, 'reject'), isTrue);
     expect(order['status'], 'Rejected');
@@ -315,16 +321,13 @@ void main() {
         {'id': 8, 'owner': other, 'kg': 3, 'price': 10},
         {'id': 9, 'owner': other, 'kg': 1, 'price': 40},
       ];
-      final code = issue(carrier, 'deliver');
+      final code = issue(buyer, 'deliver', quantity: 4);
       final before = jsonEncode(order);
       for (final kg in [0, -1, 11, 2.5, '2', null]) {
-        expect(
-          () => act(buyer, 'deliver', {'code': code, 'receivedKg': kg}),
-          throwsFormatException,
-        );
+        expect(() => confirm({...code, 'quantity': kg}), throwsFormatException);
         expect(jsonEncode(order), before);
       }
-      act(buyer, 'deliver', {'code': code, 'receivedKg': 4});
+      operate(state, 'deliver', {...ref, 'receivedKg': 4}, 0, buyer, true, now);
       expect(order['originalKg'], 10);
       expect(order['kg'], 4);
       expect(order['rejectedKg'], 6);
@@ -351,7 +354,15 @@ void main() {
           for (final kg in [1, 2, 3, 4]) {'kg': kg, 'owner': seller},
         ],
       });
-      act(buyer, 'deliver', {'receivedKg': received});
+      operate(
+        state,
+        'deliver',
+        {...ref, 'receivedKg': received},
+        0,
+        buyer,
+        true,
+        now,
+      );
       var total = 0;
       for (final (i, J part) in (order['parts'] as List).indexed) {
         final ideal = received * (i + 1) / 10;
@@ -363,49 +374,69 @@ void main() {
     }
   });
 
-  test('live custody requires a code shown only to the appropriate issuer', () {
-    expect(() => call(carrier, 'pickup'), throwsFormatException);
-    expect(
-      () => call(buyer, 'issueCode', {'stage': 'pickup'}),
-      throwsFormatException,
-    );
-    final pickup = call(seller, 'issueCode', {
-      'stage': 'pickup',
-    })['orders'].single['handoffCode'];
-    expect(pickup, matches(RegExp(r'^\d{6}$')));
-    for (final uid in [buyer, carrier, other]) {
-      expect(jsonEncode(call(uid, 'snapshot')), isNot(contains('"$pickup"')));
-    }
-    expect(
-      () => call(carrier, 'pickup', {'code': 'wrong'}),
-      throwsFormatException,
-    );
-    expect(
-      () => call(buyer, 'pickup', {'code': pickup}),
-      throwsFormatException,
-    );
-    call(carrier, 'pickup', {'code': pickup});
-    expect(order['collectedAt'], isNotNull);
-    expect(jsonEncode(order), isNot(contains('"$pickup"')));
-    expect(
-      () => call(carrier, 'pickup', {'code': pickup}),
-      throwsFormatException,
-    );
-    expect(
-      () => call(buyer, 'deliver', {'code': pickup}),
-      throwsFormatException,
-    );
-    final delivery = call(carrier, 'issueCode', {
-      'stage': 'deliver',
-    })['orders'].single['handoffCode'];
-    expect(jsonEncode(call(buyer, 'snapshot')), isNot(contains('"$delivery"')));
-    call(buyer, 'deliver', {'code': delivery});
-    expect(order['status'], 'Delivered');
-    expect(order['deliveredAt'], isNotNull);
-    expect(jsonEncode(order), isNot(contains('"$delivery"')));
-    expect(
-      () => call(buyer, 'deliver', {'code': delivery}),
-      throwsFormatException,
-    );
-  });
+  test(
+    'authenticated exchange: proof stays private, binds quantity, cannot replay',
+    () {
+      const args = {...ref, 'leg': 'pickup:3', 'quantity': 10};
+      expect(() => call(buyer, 'issueTransfer', args), throwsFormatException);
+      final ticket = call(seller, 'issueTransfer', args);
+      expect(ticket['manual'], hasLength(8));
+      for (final uid in [buyer, seller, carrier, other]) {
+        final output = jsonEncode(call(uid, 'snapshot'));
+        expect(output, isNot(contains(ticket['qr'])));
+        expect(output, isNot(contains(ticket['manual'])));
+        expect(output, isNot(contains('_challenges')));
+      }
+      final input = {
+        ...args,
+        'code': ticket['manual'],
+        'reference': ticket['reference'],
+      };
+      expect(() => call(other, 'reviewTransfer', input), throwsFormatException);
+      expect(
+        () => call(buyer, 'confirmTransfer', input),
+        throwsFormatException,
+      );
+      expect(
+        () => call(carrier, 'confirmTransfer', {...input, 'quantity': 9}),
+        throwsFormatException,
+      );
+      expect(call(carrier, 'reviewTransfer', input)['quantity'], 10);
+      final receipt = call(
+        carrier,
+        'confirmTransfer',
+        input,
+      )['confirmedTransfer'];
+      expect(receipt['sender'], seller);
+      expect(receipt['recipient'], carrier);
+      expect(receipt['at'], isNotNull);
+      expect(
+        () =>
+            call(carrier, 'confirmTransfer', {...input, 'code': ticket['qr']}),
+        throwsFormatException,
+      );
+      expect(
+        () =>
+            call(carrier, 'issueTransfer', {'leg': 'delivery', 'quantity': 10}),
+        throwsFormatException,
+      );
+      final delivery = call(buyer, 'issueTransfer', {
+        'leg': 'delivery',
+        'quantity': 10,
+      });
+      expect(delivery['qr'], isNot(ticket['qr']));
+      final result = call(carrier, 'confirmTransfer', {
+        'leg': 'delivery',
+        'quantity': 10,
+        'reference': delivery['reference'],
+        'code': delivery['qr'],
+      });
+      expect(result['orders'].single['status'], 'Delivered');
+      expect(result['impact']['recoveredKg'], 0);
+      expect(
+        call(buyer, 'recover', {'method': 'Recycle'})['impact']['recoveredKg'],
+        10,
+      );
+    },
+  );
 }

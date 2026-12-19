@@ -330,6 +330,7 @@ class _ProfilePageState extends State<ProfilePage> {
           child: ListView(
             padding: EdgeInsets.all(narrow ? 12 : 24),
             children: [
+              const ThemePicker(settings: true),
               if (widget.onRestartGuide != null && !_locked)
                 const ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -344,13 +345,13 @@ class _ProfilePageState extends State<ProfilePage> {
                   margin: const EdgeInsets.only(bottom: 16),
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: Colors.amber.shade50,
+                    color: context.cautionSurface,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.amber.shade300),
+                    border: Border.all(color: context.caution),
                   ),
-                  child: const Row(
+                  child: Row(
                     children: [
-                      Icon(Icons.lock_outline, color: Colors.amber),
+                      Icon(Icons.lock_outline, color: context.caution),
                       SizedBox(width: 10),
                       Expanded(
                         child: Text(
@@ -365,12 +366,14 @@ class _ProfilePageState extends State<ProfilePage> {
                   margin: const EdgeInsets.only(bottom: 16),
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: _isError ? Colors.red.shade50 : mint,
+                    color: _isError
+                        ? context.palette.errorContainer
+                        : context.soft,
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
                       color: _isError
-                          ? Colors.red.shade200
-                          : forest.withValues(alpha: 0.35),
+                          ? context.palette.error
+                          : context.accent.withValues(alpha: 0.35),
                     ),
                   ),
                   child: Row(
@@ -379,7 +382,9 @@ class _ProfilePageState extends State<ProfilePage> {
                         _isError
                             ? Icons.error_outline
                             : Icons.check_circle_outline,
-                        color: _isError ? Colors.red.shade700 : forest,
+                        color: _isError
+                            ? context.palette.onErrorContainer
+                            : context.accent,
                       ),
                       const SizedBox(width: 10),
                       Expanded(child: Text(_feedback!)),
@@ -399,17 +404,17 @@ class _ProfilePageState extends State<ProfilePage> {
                         children: [
                           CircleAvatar(
                             radius: 40,
-                            backgroundColor: mint,
+                            backgroundColor: context.soft,
                             backgroundImage: avatarUrl != null
                                 ? NetworkImage(avatarUrl)
                                 : null,
                             child: avatarUrl == null
                                 ? Text(
                                     _initials('${u['name'] ?? ''}'),
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 24,
                                       fontWeight: FontWeight.w800,
-                                      color: forest,
+                                      color: context.accent,
                                     ),
                                   )
                                 : null,
@@ -469,7 +474,7 @@ class _ProfilePageState extends State<ProfilePage> {
                               Text(
                                 '${u['email']}',
                                 style: Theme.of(context).textTheme.bodyMedium
-                                    ?.copyWith(color: Colors.black54),
+                                    ?.copyWith(color: context.subdued),
                               ),
                             ],
                           ],
@@ -556,7 +561,7 @@ class _ProfilePageState extends State<ProfilePage> {
                       Text(
                         'Map pin: $geoSummary',
                         style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: Colors.black54),
+                            ?.copyWith(color: context.subdued),
                       ),
                       const SizedBox(height: 12),
                       TextField(
@@ -686,7 +691,7 @@ class _ProfilePageState extends State<ProfilePage> {
                               style: TextStyle(
                                 color: _isError
                                     ? Theme.of(context).colorScheme.error
-                                    : forest,
+                                    : context.accent,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -758,7 +763,7 @@ class _ProfilePageState extends State<ProfilePage> {
     Widget statChip(String label, String value) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: mint.withValues(alpha: 0.45),
+        color: context.soft,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
@@ -767,7 +772,7 @@ class _ProfilePageState extends State<ProfilePage> {
           Text(
             value,
             style: Theme.of(context).textTheme.titleMedium
-                ?.copyWith(fontWeight: FontWeight.w800, color: forest),
+                ?.copyWith(fontWeight: FontWeight.w800, color: context.accent),
           ),
           Text(label, style: Theme.of(context).textTheme.bodySmall),
         ],

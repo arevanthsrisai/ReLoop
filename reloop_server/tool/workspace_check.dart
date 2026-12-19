@@ -115,25 +115,34 @@ Future<void> main() async {
     check(race.where((x) => x['error'] == 'Demand already filled').length == 7);
     final ref = {'orderId': (await call(a, 'snapshot'))['orders'].single['id']};
     await call(b, 'deliver', ref, true);
-    for (final (stage, issuer, recipient) in [
-      ('pickup', h, c),
-      ('deliver', c, b),
-    ]) {
-      final code = (await call(issuer, 'issueCode', {
-        ...ref,
-        'stage': stage,
-      }))['orders'].single['handoffCode'];
-      check(
-        (await call(recipient, 'snapshot'))['orders'].single['handoffCode'] ==
-            null,
+    for (final (issuer, quantity) in [(h, 18), (b, 16), (b, 2)]) {
+      final step = (await call(
+        issuer,
+        'snapshot',
+      ))['orders'].single['handoverSteps'].single;
+      final args = {...ref, 'leg': step['leg'], 'quantity': quantity};
+      final ticket = await call(issuer, 'issueTransfer', args);
+      final proof = {
+        ...args,
+        'code': ticket['qr'],
+        'reference': ticket['reference'],
+      };
+      await call(a, 'confirmTransfer', proof, true);
+      await call(c, 'reviewTransfer', proof);
+      final race = await Future.wait(
+        List.generate(
+          2,
+          (_) async => jsonDecode(
+            await exchangeMarket(
+              'confirmTransfer',
+              jsonEncode({...proof, 'token': tokens[c]}),
+            ),
+          ),
+        ),
       );
-      await call(a, stage, {...ref, 'code': code}, true);
-      await call(recipient, stage, {
-        ...ref,
-        'code': code,
-        if (stage == 'deliver') 'receivedKg': 16,
-      });
-      await call(recipient, stage, {...ref, 'code': code}, true);
+      check(race.where((r) => r['confirmedTransfer'] != null).length == 1);
+      if (quantity == 16)
+        await call(b, 'recover', {...ref, 'method': 'Recycle'}, true);
     }
     final report = {...ref, 'method': 'Recycle'};
     await call(h, 'recover', report, true);
@@ -144,8 +153,10 @@ Future<void> main() async {
     check((await call(h, 'scan', {}, true))['error'] == 'Sign in again');
     tokens[h] = (await call(h, 'login', cred(h)))['token'];
     final o = (await call(h, 'snapshot'))['orders'].single;
-    check((await call(h, 'snapshot'))['netProceeds'] == 172);
-    check(o['method'] == 'Recycle' && o['kg'] == 16 && o['rejectedKg'] == 2);
+    check((await call(h, 'snapshot'))['netProceeds'] == 196);
+    check(
+      o['method'] == 'Recycle' && o['kg'] == 18 && o['transfers'].length == 3,
+    );
     final cityDemo = await call(h, 'snapshot', {'cityDemo': true});
     check(cityDemo['orders'].length >= 7);
     check(
@@ -162,7 +173,7 @@ Future<void> main() async {
     );
     ms.sort();
     print(
-      'PASS 10 roles, 1/8 won, 16/18 recovered, logout and city; order ${o['id']}; 20 simultaneous snapshots p50=${ms[9]} p95=${ms[18]} ms',
+      'PASS 10 roles, 1/8 won, 18/18 recovered, logout and city; order ${o['id']}; 20 simultaneous snapshots p50=${ms[9]} p95=${ms[18]} ms',
     );
   } finally {
     for (final role in tokens.keys) {

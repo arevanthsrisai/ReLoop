@@ -201,7 +201,7 @@ extension _Hubs on _ExchangeState {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xffe5f4dd),
+        color: context.soft,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
@@ -209,10 +209,10 @@ extension _Hubs on _ExchangeState {
         children: [
           Text(
             heading,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 18,
               fontWeight: FontWeight.w700,
-              color: forest,
+              color: context.accent,
             ),
           ),
           const SizedBox(height: 6),
@@ -369,8 +369,8 @@ extension _Hubs on _ExchangeState {
                 if (!leave)
                   Text(
                     'Estimated handling share: ${handling(h, selected, joining: true)}. Split by weight; this can change as lots join or leave.',
-                    style: const TextStyle(
-                      color: forest,
+                    style: TextStyle(
+                      color: context.accent,
                       fontWeight: FontWeight.bold,
                     ),
                   ),

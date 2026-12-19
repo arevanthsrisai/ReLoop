@@ -139,6 +139,7 @@ J _metrics(List orders, int uid) {
   final collectorBuyerCounts = <String, int>{};
   for (final J o in orders) {
     final mass=_unit(o)=='kg';
+    if (mass && o['status']=='Accepted') collected += (o['pickedQuantity']??0) as int;
     if (mass && ['Collected', 'Delivered', 'Rejected'].contains(o['status']))
       collected +=
           (o['kg'] as int) +
@@ -268,7 +269,7 @@ List<String> _notices(List orders, List offers, int uid) => [
     if (o['owner'] == uid ||
         o['carrier'] == uid ||
         o['parts'].any((p) => p['owner'] == uid || p['hubOwner'] == uid))
-      "#${o['id']} · ${o['kg']} ${o['unit'] ?? 'kg'} ${o['material']} · ${o['method'] ?? o['status']}${o['owner'] == uid && o['status'] == 'Delivered' && o['method'] == null ? ' — confirm recovery' : ''}",
+      "#${o['id']} · ${o['kg']} ${o['unit'] ?? 'kg'} ${o['material']} · ${o['method'] ?? o['status']}${o['status']=='Accepted' && o['pickedQuantity']!=null?' · ${o['pickedQuantity']} picked up':o['status']=='Collected' && o['deliveredQuantity']!=null?' · ${o['deliveredQuantity']} received':''}${o['owner'] == uid && o['status'] == 'Delivered' && o['method'] == null ? ' — confirm recovery' : ''}",
   for (final o in offers.reversed.where((o)=>o['agreement']!=true))
     if (o['owner'] == uid ||
         o['seller'] == uid ||

@@ -1,3 +1,4 @@
+import 'transfer_helper.dart';
 import 'package:test/test.dart';
 import 'package:reloop_server/src/market.dart';
 
@@ -127,21 +128,7 @@ void main() {
     expect(() => act(b, 'accept', booking), throwsFormatException);
     final ref = {'orderId': out['orders'].single['id']};
     expect(() => act(c, 'pickup', ref), throwsFormatException);
-    act(h, 'pickup', {
-      ...ref,
-      'code': act(h, 'issueCode', {
-        ...ref,
-        'stage': 'pickup',
-      })['orders'].single['handoffCode'],
-    });
-    expect(() => act(r, 'deliver', ref), throwsFormatException);
-    act(b, 'deliver', {
-      ...ref,
-      'code': act(h, 'issueCode', {
-        ...ref,
-        'stage': 'deliver',
-      })['orders'].single['handoffCode'],
-    });
+    handover(act,b,h,ref['orderId']);
     expect(() => act(b, 'deliver', ref), throwsFormatException);
     expect(act(r, 'snapshot')['communityKg'], 12);
     expect(act(r, 'snapshot')['orders'], isEmpty);
@@ -302,22 +289,7 @@ void main() {
       expect(agreed['personal']['salesEarnings'], 0);
 
       // Complete pickup, delivery, and recovery using secure handoff codes
-      final issued1 = runAs(ind, 'issueCode', {
-        'orderId': ord['id'],
-        'stage': 'pickup',
-      })['orders'].single;
-      runAs(buyer, 'pickup', {
-        'orderId': ord['id'],
-        'code': issued1['handoffCode'],
-      });
-      final issued2 = runAs(buyer, 'issueCode', {
-        'orderId': ord['id'],
-        'stage': 'deliver',
-      })['orders'].single;
-      runAs(buyer, 'deliver', {
-        'orderId': ord['id'],
-        'code': issued2['handoffCode'],
-      });
+      handover(runAs,ind,buyer,ord['id']);
       final beforeRecover = runAs(ind, 'snapshot');
       expect(beforeRecover['personal']['completedSales'], 1);
       expect(beforeRecover['personal']['salesEarnings'], 500);
@@ -433,17 +405,8 @@ void main() {
       expect(ord1['kg'], 55);
       expect(ord1['collectorModel'], 'aggregation');
 
-      // Complete first delivery (multi-lot pooled pickup code is issued by receiving coordinator)
-      final c1 = runAs(ind, 'issueCode', {
-        'orderId': ord1['id'],
-        'stage': 'pickup',
-      })['orders'].single['handoffCode'];
-      runAs(col, 'pickup', {'orderId': ord1['id'], 'code': c1});
-      final d1 = runAs(col, 'issueCode', {
-        'orderId': ord1['id'],
-        'stage': 'deliver',
-      })['orders'].single['handoffCode'];
-      runAs(ind, 'deliver', {'orderId': ord1['id'], 'code': d1});
+      handover(runAs,hh,col,ord1['id']);
+      handover(runAs,ind,col,ord1['id']);
 
       // Second opportunity for remaining 45 kg shows recurring partner!
       final oppRes2 = runAs(col, 'collectorOpportunities');
@@ -467,16 +430,8 @@ void main() {
       final b = accepted2['collectorAgreements'].last['id'];
       runAs(ind, 'collectorDecision', {'id':b,'decision':'approve'});
       final ord2 = runAs(hh, 'collectorDecision', {'id':b,'decision':'approve'})['orders'].last;
-      final c2 = runAs(ind, 'issueCode', {
-        'orderId': ord2['id'],
-        'stage': 'pickup',
-      })['orders'].last['handoffCode'];
-      runAs(col, 'pickup', {'orderId': ord2['id'], 'code': c2});
-      final d2 = runAs(col, 'issueCode', {
-        'orderId': ord2['id'],
-        'stage': 'deliver',
-      })['orders'].last['handoffCode'];
-      final done = runAs(ind, 'deliver', {'orderId': ord2['id'], 'code': d2});
+      handover(runAs,hh,col,ord2['id']);
+      final done=handover(runAs,ind,col,ord2['id']);
 
       final colSnap = runAs(col, 'snapshot');
       expect(colSnap['collector']['completedCollections'], 2);

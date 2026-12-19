@@ -6,3 +6,8 @@ void openDirections(double lat, double lng, {bool osm = false}) =>
 
 String readSession() => '';
 void storeSession(String value) {}
+String _appearance = 'system';
+String readAppearance() => _appearance;
+void storeAppearance(String mode) {
+  _appearance = mode;
+}

@@ -90,18 +90,18 @@ extension _Collector on _ExchangeState {
                         padding: const EdgeInsets.only(top: 6),
                         child: Text(
                           'Recurring industry partner (${opp['priorDeliveries']} completed deliveries)',
-                          style: const TextStyle(
-                            color: forest,
+                          style: TextStyle(
+                            color: context.accent,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
                     const SizedBox(height: 12),
-                    const Text(
+                    Text(
                       'Operating model',
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
-                        color: forest,
+                        color: context.accent,
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -123,11 +123,11 @@ extension _Collector on _ExchangeState {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    const Text(
+                    Text(
                       'Adjust supplier cluster & pickup order',
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
-                        color: forest,
+                        color: context.accent,
                       ),
                     ),
                     for (var idx = 0; idx < suppliers.length; idx++)
@@ -247,7 +247,7 @@ extension _Collector on _ExchangeState {
                     ),
                     const SizedBox(height: 14),
                     Card(
-                      color: const Color(0xfff1f8ee),
+                      color: context.soft,
                       margin: EdgeInsets.zero,
                       child: Padding(
                         padding: const EdgeInsets.all(12),
@@ -275,8 +275,8 @@ extension _Collector on _ExchangeState {
                               net != null
                                   ? 'Estimated net earnings: ₹$net'
                                   : 'Estimated net earnings: Unknown expenses',
-                              style: const TextStyle(
-                                color: forest,
+                              style: TextStyle(
+                                color: context.accent,
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
@@ -488,8 +488,8 @@ extension _Collector on _ExchangeState {
                     children: [
                       Text(
                         '${opp['buyerName']} · ${opp['material']}',
-                        style: const TextStyle(
-                          color: forest,
+                        style: TextStyle(
+                          color: context.accent,
                           fontSize: 18,
                           fontWeight: FontWeight.w700,
                         ),
@@ -510,8 +510,8 @@ extension _Collector on _ExchangeState {
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
                         'Recurring industry relationship · ${opp['priorDeliveries']} completed ${opp['priorDeliveries'] == 1 ? 'delivery' : 'deliveries'}',
-                        style: const TextStyle(
-                          color: forest,
+                        style: TextStyle(
+                          color: context.accent,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -579,8 +579,8 @@ extension _Collector on _ExchangeState {
                     opp['aggregationNetEarnings'] != null
                         ? 'Aggregation net earnings: ₹${opp['aggregationNetEarnings']}'
                         : 'Aggregation gross spread: ₹${opp['grossSpread']} (expenses unknown)',
-                    style: const TextStyle(
-                      color: forest,
+                    style: TextStyle(
+                      color: context.accent,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -595,10 +595,7 @@ extension _Collector on _ExchangeState {
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
                         'Note: $w',
-                        style: const TextStyle(
-                          color: Color(0xff944216),
-                          fontSize: 13,
-                        ),
+                        style: TextStyle(color: context.caution, fontSize: 13),
                       ),
                     ),
                   const SizedBox(height: 12),
@@ -648,10 +645,10 @@ extension _Collector on _ExchangeState {
           ),
         if (requests.isNotEmpty) ...[
           const SizedBox(height: 12),
-          const Text(
+          Text(
             'Ordinary collection requests',
             style: TextStyle(
-              color: forest,
+              color: context.accent,
               fontSize: 17,
               fontWeight: FontWeight.bold,
             ),
@@ -737,10 +734,10 @@ extension _Collector on _ExchangeState {
             'Accept an opportunity under Opportunities or publish a vehicle route.',
           ),
         if (orders.isNotEmpty) ...[
-          const Text(
+          Text(
             'Active & completed collections',
             style: TextStyle(
-              color: forest,
+              color: context.accent,
               fontSize: 17,
               fontWeight: FontWeight.bold,
             ),
@@ -750,10 +747,10 @@ extension _Collector on _ExchangeState {
         ],
         if (myTrips.isNotEmpty) ...[
           const SizedBox(height: 12),
-          const Text(
+          Text(
             'Your transport routes',
             style: TextStyle(
-              color: forest,
+              color: context.accent,
               fontSize: 17,
               fontWeight: FontWeight.bold,
             ),

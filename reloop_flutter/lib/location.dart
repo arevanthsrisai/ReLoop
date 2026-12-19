@@ -3,10 +3,44 @@ part of 'main.dart';
 const _osmTileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const _osmAgent = 'app.reloop.marketplace';
 
-Widget _osmAttribution() => const Align(
+// Keep attribution, route lines, markers and photos out of the raster filter.
+Widget _mapTiles(BuildContext context) => ColorFiltered(
+  colorFilter: context.palette.brightness == Brightness.dark
+      ? const ColorFilter.matrix(<double>[
+          -.62,
+          -.12,
+          -.06,
+          0,
+          220,
+          -.09,
+          -.63,
+          -.08,
+          0,
+          235,
+          -.08,
+          -.12,
+          -.60,
+          0,
+          229,
+          0,
+          0,
+          0,
+          1,
+          0,
+        ])
+      : const ColorFilter.mode(Colors.transparent, BlendMode.dst),
+  child: TileLayer(
+    urlTemplate: _osmTileUrl,
+    userAgentPackageName: _osmAgent,
+    panBuffer: 1,
+    keepBuffer: 2,
+  ),
+);
+
+Widget _osmAttribution(BuildContext context) => Align(
   alignment: Alignment.bottomRight,
   child: ColoredBox(
-    color: Color(0xccffffff),
+    color: context.palette.surface.withValues(alpha: .94),
     child: Padding(
       padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       child: Text(
@@ -17,7 +51,8 @@ Widget _osmAttribution() => const Align(
   ),
 );
 
-Widget _mapControls({
+Widget _mapControls(
+  BuildContext context, {
   required VoidCallback onZoomIn,
   required VoidCallback onZoomOut,
   VoidCallback? onRecenter,
@@ -31,7 +66,7 @@ Widget _mapControls({
       Material(
         elevation: 2,
         borderRadius: BorderRadius.circular(8),
-        color: Colors.white,
+        color: context.palette.surface,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -62,7 +97,7 @@ Widget _mapControls({
               IconButton(
                 tooltip: 'Use current GPS',
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.my_location, size: 18, color: forest),
+                icon: Icon(Icons.my_location, size: 18, color: context.accent),
                 onPressed: onGps,
               ),
             ],
@@ -440,14 +475,14 @@ class _LocationPickerDialogState extends State<_LocationPickerDialog> {
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
                   _statusMsg,
-                  style: const TextStyle(color: Color(0xff944216)),
+                  style: TextStyle(color: context.caution),
                 ),
               ),
             for (final r in _results)
               ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.place_outlined, color: forest),
+                leading: Icon(Icons.place_outlined, color: context.accent),
                 title: Text(r['label'] ?? ''),
                 subtitle: Text(
                   r['displayName'] ?? '',
@@ -466,6 +501,7 @@ class _LocationPickerDialogState extends State<_LocationPickerDialog> {
                     FlutterMap(
                       mapController: _mapController,
                       options: MapOptions(
+                        backgroundColor: context.palette.surfaceContainer,
                         initialCenter: _pin,
                         initialZoom: _zoom,
                         interactionOptions: const InteractionOptions(
@@ -477,12 +513,7 @@ class _LocationPickerDialogState extends State<_LocationPickerDialog> {
                         onTap: (_, point) => _reversePin(point),
                       ),
                       children: [
-                        TileLayer(
-                          urlTemplate: _osmTileUrl,
-                          userAgentPackageName: _osmAgent,
-                          panBuffer: 1,
-                          keepBuffer: 2,
-                        ),
+                        _mapTiles(context),
                         MarkerLayer(
                           markers: [
                             Marker(
@@ -499,19 +530,20 @@ class _LocationPickerDialogState extends State<_LocationPickerDialog> {
                                   setState(() => _pin = moved);
                                 },
                                 onPanEnd: (_) => _reversePin(_pin),
-                                child: const Icon(
+                                child: Icon(
                                   Icons.location_pin,
-                                  color: forest,
+                                  color: context.accent,
                                   size: 40,
                                 ),
                               ),
                             ),
                           ],
                         ),
-                        _osmAttribution(),
+                        _osmAttribution(context),
                       ],
                     ),
                     _mapControls(
+                      context,
                       onZoomIn: () =>
                           _mapController.move(_pin, (_zoom + 1).clamp(3, 18)),
                       onZoomOut: () =>
@@ -526,10 +558,10 @@ class _LocationPickerDialogState extends State<_LocationPickerDialog> {
             const SizedBox(height: 8),
             Text(
               'Selected: ${previewLabel.isEmpty ? 'Tap or drag pin on map' : previewLabel} (${_pin.latitude.toStringAsFixed(4)}, ${_pin.longitude.toStringAsFixed(4)})',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                color: forest,
+                color: context.accent,
               ),
             ),
             const SizedBox(height: 10),
@@ -743,6 +775,7 @@ class _MarketplaceMapViewState extends State<_MarketplaceMapView> {
                 FlutterMap(
                   mapController: _mapController,
                   options: MapOptions(
+                    backgroundColor: context.palette.surfaceContainer,
                     initialCenter: initialCenter,
                     initialZoom: _zoom,
                     interactionOptions: const InteractionOptions(
@@ -757,12 +790,7 @@ class _MarketplaceMapViewState extends State<_MarketplaceMapView> {
                     },
                   ),
                   children: [
-                    TileLayer(
-                      urlTemplate: _osmTileUrl,
-                      userAgentPackageName: _osmAgent,
-                      panBuffer: 1,
-                      keepBuffer: 2,
-                    ),
+                    _mapTiles(context),
                     MarkerLayer(
                       markers: [
                         if (widget.userGeo != null)
@@ -792,15 +820,13 @@ class _MarketplaceMapViewState extends State<_MarketplaceMapView> {
                                 child: CircleAvatar(
                                   backgroundColor:
                                       identical(sel, cluster.single)
-                                      ? const Color(0xff944216)
-                                      : (widget.isSupply
-                                            ? forest
-                                            : const Color(0xff2d6a4f)),
+                                      ? mapDestination
+                                      : (widget.isSupply ? forest : mapDemand),
                                   child: Icon(
                                     widget.isSupply
                                         ? Icons.storefront
                                         : Icons.inventory_2_outlined,
-                                    color: Colors.white,
+                                    color: onBrand,
                                     size: 18,
                                   ),
                                 ),
@@ -828,7 +854,7 @@ class _MarketplaceMapViewState extends State<_MarketplaceMapView> {
                                   child: Text(
                                     '${cluster.length}',
                                     style: const TextStyle(
-                                      color: Colors.white,
+                                      color: onBrand,
                                       fontWeight: FontWeight.bold,
                                       fontSize: 13,
                                     ),
@@ -838,10 +864,11 @@ class _MarketplaceMapViewState extends State<_MarketplaceMapView> {
                             ),
                       ],
                     ),
-                    _osmAttribution(),
+                    _osmAttribution(context),
                   ],
                 ),
                 _mapControls(
+                  context,
                   onZoomIn: () => _mapController.move(
                     _mapController.camera.center,
                     (_zoom + 1).clamp(3, 18),
@@ -889,10 +916,10 @@ class _MarketplaceMapViewState extends State<_MarketplaceMapView> {
                           width: 64,
                           height: 64,
                           fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => const Icon(
+                          errorBuilder: (_, _, _) => Icon(
                             Icons.recycling,
                             size: 36,
-                            color: forest,
+                            color: context.accent,
                           ),
                         ),
                       ),
@@ -905,9 +932,9 @@ class _MarketplaceMapViewState extends State<_MarketplaceMapView> {
                       children: [
                         Text(
                           "${sel['listingTitle'] ?? sel['material']} · ${sel['kg']} ${sel['unit'] ?? 'kg'}",
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontWeight: FontWeight.bold,
-                            color: forest,
+                            color: context.accent,
                             fontSize: 16,
                           ),
                         ),
@@ -1067,9 +1094,9 @@ class _RouteMapDialogState extends State<_RouteMapDialog> {
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
                   '$_distanceKm km (${_distanceType == 'road' ? 'Road route · $_provider' : 'Straight-line estimate'}) · Est. ${_durationMin ?? '—'} min',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontWeight: FontWeight.bold,
-                    color: forest,
+                    color: context.accent,
                   ),
                 ),
               ),
@@ -1086,6 +1113,7 @@ class _RouteMapDialogState extends State<_RouteMapDialog> {
                     FlutterMap(
                       mapController: _mapController,
                       options: MapOptions(
+                        backgroundColor: context.palette.surfaceContainer,
                         initialCenter: _points.first,
                         initialZoom: _zoom,
                         interactionOptions: const InteractionOptions(
@@ -1094,18 +1122,13 @@ class _RouteMapDialogState extends State<_RouteMapDialog> {
                         onPositionChanged: (pos, _) => _zoom = pos.zoom,
                       ),
                       children: [
-                        TileLayer(
-                          urlTemplate: _osmTileUrl,
-                          userAgentPackageName: _osmAgent,
-                          panBuffer: 1,
-                          keepBuffer: 2,
-                        ),
+                        _mapTiles(context),
                         if (_points.length >= 2)
                           PolylineLayer(
                             polylines: [
                               Polyline(
                                 points: _points,
-                                color: forest,
+                                color: context.accent,
                                 strokeWidth: 4,
                               ),
                             ],
@@ -1122,12 +1145,12 @@ class _RouteMapDialogState extends State<_RouteMapDialog> {
                                 height: 34,
                                 child: CircleAvatar(
                                   backgroundColor: i == _stops.length - 1
-                                      ? const Color(0xff944216)
+                                      ? mapDestination
                                       : forest,
                                   child: Text(
                                     i == _stops.length - 1 ? 'D' : '${i + 1}',
                                     style: const TextStyle(
-                                      color: Colors.white,
+                                      color: onBrand,
                                       fontWeight: FontWeight.bold,
                                       fontSize: 12,
                                     ),
@@ -1136,10 +1159,11 @@ class _RouteMapDialogState extends State<_RouteMapDialog> {
                               ),
                           ],
                         ),
-                        _osmAttribution(),
+                        _osmAttribution(context),
                       ],
                     ),
                     _mapControls(
+                      context,
                       onZoomIn: () => _mapController.move(
                         _mapController.camera.center,
                         (_zoom + 1).clamp(3, 18),

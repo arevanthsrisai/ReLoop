@@ -17,6 +17,21 @@
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
+  <!-- Match Flutter's first frame, before the web engine loads. -->
+  <script>
+    try {
+      const mode = localStorage.getItem('reloop.appearance');
+      if (mode === 'dark' || mode === 'light') document.documentElement.dataset.theme = mode;
+    } catch (_) { /* Use the OS preference when storage is blocked. */ }
+  </script>
+  <style>
+    html { color-scheme: light; --canvas: #f3f7f5; }
+    html[data-theme="dark"] { color-scheme: dark; --canvas: #0e1915; }
+    @media (prefers-color-scheme: dark) {
+      html:not([data-theme="light"]) { color-scheme: dark; --canvas: #0e1915; }
+    }
+    html, body { background-color: var(--canvas); }
+  </style>
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="Pool recyclable materials and coordinate shared pickups.">
 

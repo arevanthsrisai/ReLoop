@@ -3,105 +3,232 @@ import 'package:flutter/services.dart';
 
 const mint = Color(0xffd5f7c5);
 const forest = Color(0xff104e3c);
-ThemeData loopTheme() => ThemeData(
-  useMaterial3: true,
-  colorScheme: ColorScheme.fromSeed(
+const mapDestination = Color(0xff944216);
+const mapDemand = Color(0xff2d6a4f);
+const onBrand = Colors.white;
+
+// Forest and mint remain paired on fixed brand panels and map badges.
+// On adaptive surfaces use the semantic scheme, never the fixed pair.
+extension LoopColors on BuildContext {
+  ColorScheme get palette => Theme.of(this).colorScheme;
+  Color get accent => palette.primary;
+  Color get subdued => palette.onSurfaceVariant;
+  Color get soft => palette.primaryContainer;
+  Color get caution => palette.tertiary;
+  Color get cautionSurface => palette.tertiaryContainer;
+}
+
+ThemeData loopTheme([Brightness brightness = Brightness.light]) {
+  final dark = brightness == Brightness.dark;
+  final scheme = ColorScheme.fromSeed(
     seedColor: forest,
-    primary: forest,
-    surface: Colors.white,
-  ),
-  scaffoldBackgroundColor: const Color(0xfff3f7f5),
-  dividerTheme: const DividerThemeData(color: Color(0xffdbe5dc), space: 1),
-  appBarTheme: const AppBarTheme(
-    backgroundColor: Colors.white,
-    foregroundColor: forest,
-    surfaceTintColor: Colors.transparent,
-    centerTitle: false,
-  ),
-  snackBarTheme: const SnackBarThemeData(
-    behavior: SnackBarBehavior.fixed,
-    backgroundColor: Color(0xff143d34),
-  ),
-  chipTheme: ChipThemeData(
-    selectedColor: const Color(0xffd9f3e6),
-    backgroundColor: Colors.white,
-    side: const BorderSide(color: Color(0xffc8dcd2)),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-  ),
-  textTheme: const TextTheme(
-    titleLarge: TextStyle(
-      fontSize: 21,
-      letterSpacing: -.45,
-      fontWeight: FontWeight.w700,
-      color: forest,
+    brightness: brightness,
+    primary: dark ? const Color(0xff90e3bd) : forest,
+    onPrimary: dark ? const Color(0xff073728) : Colors.white,
+    primaryContainer: dark ? const Color(0xff193f33) : const Color(0xffe2f4ea),
+    onPrimaryContainer: dark ? mint : forest,
+    secondaryContainer: dark
+        ? const Color(0xff245341)
+        : const Color(0xffccefdc),
+    onSecondaryContainer: dark ? mint : forest,
+    tertiary: dark ? const Color(0xffffbf83) : const Color(0xff944216),
+    tertiaryContainer: dark ? const Color(0xff4b321e) : const Color(0xfffff2da),
+    surface: dark ? const Color(0xff17241f) : Colors.white,
+    onSurface: dark ? const Color(0xffecf5f0) : const Color(0xff203f34),
+    onSurfaceVariant: dark ? const Color(0xffbfd1c8) : const Color(0xff425e54),
+    outline: dark ? const Color(0xff819d90) : const Color(0xff718d7e),
+    outlineVariant: dark ? const Color(0xff40574c) : const Color(0xffd9e5df),
+  );
+  final border = BorderSide(color: scheme.outline);
+  final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
+  return ThemeData(
+    useMaterial3: true,
+    brightness: brightness,
+    colorScheme: scheme,
+    scaffoldBackgroundColor: dark
+        ? const Color(0xff0e1915)
+        : const Color(0xfff3f7f5),
+    dividerTheme: DividerThemeData(color: scheme.outlineVariant, space: 1),
+    appBarTheme: AppBarTheme(
+      backgroundColor: scheme.surface,
+      foregroundColor: scheme.primary,
+      surfaceTintColor: Colors.transparent,
+      centerTitle: false,
     ),
-    titleMedium: TextStyle(
-      fontSize: 16,
-      fontWeight: FontWeight.w600,
-      color: forest,
+    snackBarTheme: SnackBarThemeData(
+      backgroundColor: dark ? scheme.primaryContainer : forest,
+      contentTextStyle: const TextStyle(color: Colors.white),
+      actionTextColor: mint,
     ),
-    labelLarge: TextStyle(
-      fontSize: 14,
-      fontWeight: FontWeight.w600,
-      letterSpacing: 0,
+    chipTheme: ChipThemeData(
+      selectedColor: scheme.secondaryContainer,
+      backgroundColor: scheme.surface,
+      side: BorderSide(color: scheme.outlineVariant),
+      shape: shape,
     ),
-    bodyMedium: TextStyle(fontSize: 14, height: 1.45, color: Color(0xff203f34)),
-    bodyLarge: TextStyle(fontSize: 16, height: 1.4, color: Color(0xff203f34)),
-  ),
-  outlinedButtonTheme: OutlinedButtonThemeData(
-    style: OutlinedButton.styleFrom(
-      minimumSize: const Size(48, 46),
-      side: const BorderSide(color: Color(0xff9cb8aa)),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    textTheme: TextTheme(
+      titleLarge: TextStyle(
+        fontSize: 21,
+        letterSpacing: -.45,
+        fontWeight: FontWeight.w700,
+        color: scheme.primary,
+      ),
+      titleMedium: TextStyle(
+        fontSize: 16,
+        fontWeight: FontWeight.w600,
+        color: scheme.primary,
+      ),
+      labelLarge: const TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0,
+      ),
+      bodyMedium: TextStyle(
+        fontSize: 14,
+        height: 1.45,
+        color: scheme.onSurface,
+      ),
+      bodyLarge: TextStyle(fontSize: 16, height: 1.4, color: scheme.onSurface),
     ),
-  ),
-  dialogTheme: const DialogThemeData(
-    backgroundColor: Colors.white,
-    insetPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 20),
-  ),
-  textSelectionTheme: const TextSelectionThemeData(
-    cursorColor: forest,
-    selectionColor: mint,
-  ),
-  cardTheme: CardThemeData(
-    elevation: 0,
-    color: Colors.white,
-    shape: RoundedRectangleBorder(
-      side: const BorderSide(color: Color(0xffd9e5df)),
-      borderRadius: BorderRadius.circular(12),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(48, 46),
+        side: border,
+        shape: shape,
+      ),
     ),
-  ),
-  filledButtonTheme: FilledButtonThemeData(
-    style: FilledButton.styleFrom(
-      minimumSize: const Size(64, 48),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    dialogTheme: DialogThemeData(
+      backgroundColor: scheme.surface,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
     ),
-  ),
-  inputDecorationTheme: InputDecorationTheme(
-    focusedBorder: OutlineInputBorder(
-      borderSide: const BorderSide(color: forest, width: 2),
-      borderRadius: BorderRadius.circular(12),
+    textSelectionTheme: TextSelectionThemeData(
+      cursorColor: scheme.primary,
+      selectionColor: scheme.primary.withValues(alpha: .25),
     ),
-    floatingLabelStyle: const TextStyle(
-      color: forest,
-      fontWeight: FontWeight.w600,
+    cardTheme: CardThemeData(
+      elevation: 0,
+      color: scheme.surface,
+      shape: shape.copyWith(side: BorderSide(color: scheme.outlineVariant)),
     ),
-    enabledBorder: OutlineInputBorder(
-      borderSide: const BorderSide(color: Color(0xff99b2a5)),
-      borderRadius: BorderRadius.circular(12),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(64, 48),
+        shape: shape,
+      ),
     ),
-    errorMaxLines: 4,
-    filled: true,
-    fillColor: Colors.white,
-    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-  ),
-  navigationBarTheme: const NavigationBarThemeData(
-    backgroundColor: Colors.white,
-    height: 70,
-    indicatorColor: Color(0xffccefdc),
-    elevation: 0,
-  ),
-);
+    inputDecorationTheme: InputDecorationTheme(
+      focusedBorder: OutlineInputBorder(
+        borderSide: BorderSide(color: scheme.primary, width: 2),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      floatingLabelStyle: TextStyle(
+        color: scheme.primary,
+        fontWeight: FontWeight.w600,
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderSide: border,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      errorMaxLines: 4,
+      filled: true,
+      fillColor: scheme.surface,
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: scheme.surface,
+      height: 70,
+      indicatorColor: scheme.secondaryContainer,
+      elevation: 0,
+    ),
+  );
+}
+
+class Appearance extends InheritedWidget {
+  const Appearance({
+    super.key,
+    required this.mode,
+    required this.select,
+    required super.child,
+  });
+  final ThemeMode mode;
+  final ValueChanged<ThemeMode> select;
+  static Appearance? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<Appearance>();
+  @override
+  bool updateShouldNotify(Appearance oldWidget) => mode != oldWidget.mode;
+}
+
+class ThemePicker extends StatelessWidget {
+  const ThemePicker({super.key, this.settings = false});
+  final bool settings;
+  static const options = {
+    ThemeMode.light: ('Light', Icons.light_mode_outlined),
+    ThemeMode.dark: ('Dark', Icons.dark_mode_outlined),
+    ThemeMode.system: ('System Default', Icons.brightness_auto_outlined),
+  };
+  @override
+  Widget build(BuildContext context) {
+    final preference = Appearance.of(context);
+    if (preference == null) return const SizedBox.shrink();
+    if (settings) {
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Appearance',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const Text(
+                'Applies immediately in this browser, including demo mode.',
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final e in options.entries)
+                    ChoiceChip(
+                      avatar: Icon(e.value.$2, size: 18),
+                      label: Text(e.value.$1),
+                      selected: e.key == preference.mode,
+                      onSelected: (_) => preference.select(e.key),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return PopupMenuButton<ThemeMode>(
+      tooltip: 'Theme: ${options[preference.mode]!.$1}',
+      icon: Icon(
+        Theme.of(context).brightness == Brightness.dark
+            ? Icons.dark_mode_outlined
+            : Icons.light_mode_outlined,
+      ),
+      onSelected: preference.select,
+      itemBuilder: (_) => [
+        for (final e in options.entries)
+          PopupMenuItem(
+            value: e.key,
+            child: Row(
+              children: [
+                Icon(e.value.$2, color: context.accent, size: 20),
+                const SizedBox(width: 10),
+                Expanded(child: Text(e.value.$1)),
+                if (e.key == preference.mode)
+                  Icon(Icons.check, color: context.accent, size: 18),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
 
 class LoopShell extends StatefulWidget {
   const LoopShell({
@@ -174,7 +301,7 @@ class LoopShellState extends State<LoopShell> {
             titleSpacing: MediaQuery.sizeOf(context).width < 420 ? 8 : 20,
             title:
                 MediaQuery.sizeOf(context).width < 420 &&
-                    widget.actions.length > 3
+                    widget.actions.length > 2
                 ? const Icon(
                     Icons.all_inclusive,
                     semanticLabel: 'ReLoop',
@@ -204,7 +331,7 @@ class LoopShellState extends State<LoopShell> {
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
-                  children: widget.actions,
+                  children: [const ThemePicker(), ...widget.actions],
                 ),
               ),
             ],
@@ -218,19 +345,19 @@ class LoopShellState extends State<LoopShell> {
                         ? 284
                         : 206,
                     child: Material(
-                      color: const Color(0xfffbfdfc),
+                      color: context.palette.surface,
                       child: ListView(
                         padding: const EdgeInsets.all(14),
                         children: [
-                          const Padding(
-                            padding: EdgeInsets.fromLTRB(14, 22, 0, 12),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 22, 0, 12),
                             child: Text(
                               'MARKETPLACE',
                               style: TextStyle(
                                 letterSpacing: 1.4,
                                 fontSize: 11,
                                 fontWeight: FontWeight.bold,
-                                color: forest,
+                                color: context.accent,
                               ),
                             ),
                           ),
@@ -245,13 +372,14 @@ class LoopShellState extends State<LoopShell> {
                                       : FontWeight.w500,
                                 ),
                               ),
-                              selectedColor: forest,
+                              selectedColor: context.accent,
                               contentPadding: const EdgeInsets.symmetric(
                                 horizontal: 12,
                               ),
                               horizontalTitleGap: 10,
                               selected: safeIndex == i,
-                              selectedTileColor: const Color(0xffdcf3e7),
+                              selectedTileColor:
+                                  context.palette.secondaryContainer,
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(12),
                               ),

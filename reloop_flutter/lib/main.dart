@@ -13,10 +13,13 @@ import 'package:reloop_client/reloop_client.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'brand.dart';
+import 'transfer_qr.dart';
+import 'camera_stub.dart' if (dart.library.js_interop) 'camera_web.dart';
 import 'city_stub.dart' if (dart.library.js_interop) 'city_web.dart';
 part 'workflows.dart';
 part 'circularity.dart';
 part 'operations.dart';
+part 'handover.dart';
 part 'hubs.dart';
 part 'discover.dart';
 part 'collector.dart';
@@ -68,14 +71,40 @@ String categoryOf(dynamic material) =>
       'Other': 'Miscellaneous',
     }[material] ??
     (kinds.contains(material) ? material as String : 'Miscellaneous');
-void main() => runApp(
-  MaterialApp(
-    title: 'ReLoop',
-    theme: loopTheme(),
-    debugShowCheckedModeBanner: false,
-    home: const Exchange(),
-  ),
-);
+void main() => runApp(const ReLoopApp());
+
+class ReLoopApp extends StatefulWidget {
+  const ReLoopApp({super.key, this.home = const Exchange()});
+  final Widget home;
+  @override
+  State<ReLoopApp> createState() => _ReLoopAppState();
+}
+
+class _ReLoopAppState extends State<ReLoopApp> {
+  final light = loopTheme(), dark = loopTheme(Brightness.dark);
+  late ThemeMode mode =
+      ThemeMode.values.asNameMap()[readAppearance()] ?? ThemeMode.system;
+  void select(ThemeMode value) {
+    if (mode == value) return;
+    storeAppearance(value.name);
+    setState(() => mode = value);
+  }
+
+  @override
+  Widget build(BuildContext context) => Appearance(
+    mode: mode,
+    select: select,
+    child: MaterialApp(
+      title: 'ReLoop',
+      theme: light,
+      darkTheme: dark,
+      themeMode: mode,
+      themeAnimationDuration: Duration.zero,
+      debugShowCheckedModeBanner: false,
+      home: widget.home,
+    ),
+  );
+}
 
 class Exchange extends StatefulWidget {
   const Exchange({super.key, this.exchange, this.pickPhoto});
@@ -130,8 +159,8 @@ class _ExchangeState extends State<Exchange> {
             liveRegion: true,
             child: Text(
               '${first + 1}–$end of ${rows.length}',
-              style: const TextStyle(
-                color: forest,
+              style: TextStyle(
+                color: context.accent,
                 fontWeight: FontWeight.bold,
               ),
             ),
@@ -153,11 +182,20 @@ class _ExchangeState extends State<Exchange> {
   }
 
   Widget modeAction(String label, IconData icon, VoidCallback activate) {
-    if (MediaQuery.textScalerOf(context).scale(14) > 18 &&
-        MediaQuery.sizeOf(context).width < 620) {
+    final width = MediaQuery.sizeOf(context).width;
+    if (MediaQuery.textScalerOf(context).scale(14) > 18 && width < 620) {
       return IconButton(tooltip: label, onPressed: activate, icon: Icon(icon));
     }
-    return TextButton(onPressed: activate, child: Text(label));
+    return TextButton(
+      style: width < 440
+          ? TextButton.styleFrom(
+              minimumSize: const Size(44, 48),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+            )
+          : null,
+      onPressed: activate,
+      child: Text(label),
+    );
   }
 
   final searches = <String, String>{};
@@ -385,11 +423,11 @@ class _ExchangeState extends State<Exchange> {
     header: true,
     child: Text(
       t,
-      style: const TextStyle(
+      style: TextStyle(
         fontSize: 28,
         fontWeight: FontWeight.w800,
         letterSpacing: -.8,
-        color: forest,
+        color: context.accent,
       ),
     ),
   );
@@ -663,6 +701,10 @@ class _ExchangeState extends State<Exchange> {
                                   fontWeight: FontWeight.w900,
                                   color: Colors.white,
                                 ),
+                              ),
+                              IconTheme(
+                                data: IconThemeData(color: Colors.white),
+                                child: ThemePicker(),
                               ),
                             ],
                           ),
@@ -994,12 +1036,12 @@ class _ExchangeState extends State<Exchange> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (supply) ...[
-                    const Text(
+                    Text(
                       'Photo identification',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 16,
-                        color: forest,
+                        color: context.accent,
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -1033,12 +1075,12 @@ class _ExchangeState extends State<Exchange> {
                             height: 180,
                             width: double.infinity,
                             fit: BoxFit.contain,
-                            errorBuilder: (_, _, _) => const Padding(
+                            errorBuilder: (_, _, _) => Padding(
                               padding: EdgeInsets.all(16),
                               child: Icon(
                                 Icons.image_outlined,
                                 size: 48,
-                                color: forest,
+                                color: context.accent,
                               ),
                             ),
                           ),
@@ -1137,8 +1179,8 @@ class _ExchangeState extends State<Exchange> {
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
                             color: msg.startsWith('Source:')
-                                ? const Color(0xffe3f5ea)
-                                : const Color(0xfffff2da),
+                                ? context.soft
+                                : context.cautionSurface,
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Text(msg),
@@ -1147,9 +1189,9 @@ class _ExchangeState extends State<Exchange> {
                     if (!scanning &&
                         previewBytes != null &&
                         uploadedImage == null)
-                      const Text(
+                      Text(
                         'Photo not saved. Replace it to retry, or publish without a photo.',
-                        style: TextStyle(color: Color(0xff974610)),
+                        style: TextStyle(color: context.caution),
                       ),
                     const SizedBox(height: 12),
                   ],
@@ -1281,7 +1323,7 @@ class _ExchangeState extends State<Exchange> {
                       Padding(
                         padding: const EdgeInsets.only(bottom: 12),
                         child: Card(
-                          color: const Color(0xfff1f8ee),
+                          color: context.soft,
                           margin: EdgeInsets.zero,
                           child: Padding(
                             padding: const EdgeInsets.all(12),
@@ -1294,8 +1336,8 @@ class _ExchangeState extends State<Exchange> {
                                       Expanded(
                                         child: Text(
                                           'Competitive range: ₹${priceGuide!['minPrice']} – ₹${priceGuide!['maxPrice']}/$sellingUnit · Suggested: ₹${priceGuide!['suggestedPrice']}/$sellingUnit',
-                                          style: const TextStyle(
-                                            color: forest,
+                                          style: TextStyle(
+                                            color: context.accent,
                                             fontWeight: FontWeight.w700,
                                           ),
                                         ),
@@ -1341,8 +1383,8 @@ class _ExchangeState extends State<Exchange> {
                             int.tryParse(kg.text),
                             sellingUnit,
                           ),
-                          style: const TextStyle(
-                            color: forest,
+                          style: TextStyle(
+                            color: context.accent,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -1398,11 +1440,11 @@ class _ExchangeState extends State<Exchange> {
                             }
                           }, optional: true),
                           if (trip) ...[
-                            const Text(
+                            Text(
                               'Detour costs · optional',
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
-                                color: forest,
+                                color: context.accent,
                               ),
                             ),
                             const Text(
@@ -1475,16 +1517,16 @@ class _ExchangeState extends State<Exchange> {
                           listingTitle.text.trim().isNotEmpty ||
                           kg.text.trim().isNotEmpty)) ...[
                     const SizedBox(height: 12),
-                    const Text(
+                    Text(
                       'Listing preview',
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
-                        color: forest,
+                        color: context.accent,
                       ),
                     ),
                     const SizedBox(height: 6),
                     Card(
-                      color: const Color(0xfff6f9f4),
+                      color: context.palette.surfaceContainerLow,
                       margin: EdgeInsets.zero,
                       child: Padding(
                         padding: const EdgeInsets.all(12),
@@ -1499,16 +1541,22 @@ class _ExchangeState extends State<Exchange> {
                                   width: 56,
                                   height: 56,
                                   fit: BoxFit.cover,
-                                  errorBuilder: (_, _, _) => const CircleAvatar(
-                                    backgroundColor: Color(0xffe5f4dd),
-                                    child: Icon(Icons.recycling, color: forest),
+                                  errorBuilder: (_, _, _) => CircleAvatar(
+                                    backgroundColor: context.soft,
+                                    child: Icon(
+                                      Icons.recycling,
+                                      color: context.accent,
+                                    ),
                                   ),
                                 ),
                               )
                             else
-                              const CircleAvatar(
-                                backgroundColor: Color(0xffe5f4dd),
-                                child: Icon(Icons.recycling, color: forest),
+                              CircleAvatar(
+                                backgroundColor: context.soft,
+                                child: Icon(
+                                  Icons.recycling,
+                                  color: context.accent,
+                                ),
                               ),
                             const SizedBox(width: 12),
                             Expanded(
@@ -1517,9 +1565,9 @@ class _ExchangeState extends State<Exchange> {
                                 children: [
                                   Text(
                                     '${listingTitle.text.trim().isNotEmpty ? listingTitle.text.trim() : mat} · ${kg.text.trim().isEmpty ? '—' : kg.text.trim()} $sellingUnit',
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontWeight: FontWeight.bold,
-                                      color: forest,
+                                      color: context.accent,
                                     ),
                                   ),
                                   Text(
@@ -1731,8 +1779,8 @@ class _ExchangeState extends State<Exchange> {
                     canBook
                         ? "Book $bookable ${d['unit'] ?? 'kg'} now. ${r['left']} ${d['unit'] ?? 'kg'} will remain open."
                         : "Still needed: ${r['left']} ${d['unit'] ?? 'kg'}. Add more supply to book.",
-                    style: const TextStyle(
-                      color: forest,
+                    style: TextStyle(
+                      color: context.accent,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
@@ -1756,9 +1804,9 @@ class _ExchangeState extends State<Exchange> {
                           children: [
                             Text(
                               "${t['name']}${t['score'] == null ? '' : ' · ${t['score']}/100'}",
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontWeight: FontWeight.bold,
-                                color: forest,
+                                color: context.accent,
                                 fontSize: 17,
                               ),
                             ),
@@ -1793,10 +1841,10 @@ class _ExchangeState extends State<Exchange> {
                                 ),
                               if (t['fuelLitres'] != null) ...[
                                 const Divider(),
-                                const Text(
+                                Text(
                                   'Detour only · estimated',
                                   style: TextStyle(
-                                    color: forest,
+                                    color: context.accent,
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),
@@ -1816,16 +1864,16 @@ class _ExchangeState extends State<Exchange> {
                                 t['id'] != -1)
                               Text(
                                 'Warning: ${t['warning']}',
-                                style: const TextStyle(
-                                  color: Color(0xff944216),
+                                style: TextStyle(
+                                  color: context.caution,
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
                             if (t['id'] == -1 &&
                                 (int.tryParse(cost) ?? 0) > base)
-                              const Text(
+                              Text(
                                 'Warning: Freight exceeds material value',
-                                style: TextStyle(color: Color(0xff944216)),
+                                style: TextStyle(color: context.caution),
                               ),
                             if (t['id'] > 0 && r['solo'] != null)
                               Text(
@@ -1836,7 +1884,7 @@ class _ExchangeState extends State<Exchange> {
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
-                            landed(t, base, cost),
+                            landed(context, t, base, cost),
                             if (mine(d))
                               FilledButton(
                                 onPressed: () {
@@ -1924,10 +1972,10 @@ class _ExchangeState extends State<Exchange> {
           const SizedBox(height: 8),
           Text(
             subtitle,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 15,
               height: 1.45,
-              color: Color(0xff39584b),
+              color: context.subdued,
             ),
           ),
           const SizedBox(height: 20),
@@ -1992,9 +2040,9 @@ class _ExchangeState extends State<Exchange> {
                   Expanded(
                     child: Text(
                       '${title ?? 'Listing image'}${isDemo ? ' · Demo image' : ''}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontWeight: FontWeight.bold,
-                        color: forest,
+                        color: context.accent,
                       ),
                     ),
                   ),
@@ -2040,9 +2088,9 @@ class _ExchangeState extends State<Exchange> {
                       Expanded(
                         child: Text(
                           title ?? 'Uploaded photo',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontWeight: FontWeight.bold,
-                            color: forest,
+                            color: context.accent,
                           ),
                         ),
                       ),
@@ -2093,7 +2141,7 @@ class _ExchangeState extends State<Exchange> {
                 child: SizedBox(
                   height: compact ? 154 : 184,
                   child: ColoredBox(
-                    color: const Color(0xffedf3f0),
+                    color: context.palette.surfaceContainer,
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
@@ -2164,12 +2212,12 @@ class _ExchangeState extends State<Exchange> {
                         MediaQuery.textScalerOf(context).scale(14) <= 21) ...[
                       DecoratedBox(
                         decoration: BoxDecoration(
-                          color: const Color(0xffe2f4ea),
+                          color: context.soft,
                           borderRadius: BorderRadius.circular(11),
                         ),
                         child: Padding(
                           padding: const EdgeInsets.all(9),
-                          child: Icon(icon, size: 21, color: forest),
+                          child: Icon(icon, size: 21, color: context.accent),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -2178,7 +2226,7 @@ class _ExchangeState extends State<Exchange> {
                       child: Text(
                         label,
                         style: TextStyle(
-                          color: forest,
+                          color: context.accent,
                           letterSpacing: -.35,
                           fontSize: metric ? 23 : 18,
                           fontWeight: FontWeight.w700,
@@ -2190,7 +2238,7 @@ class _ExchangeState extends State<Exchange> {
                 const SizedBox(height: 9),
                 Text(
                   detail.trim(),
-                  style: const TextStyle(height: 1.5, color: Color(0xff425e54)),
+                  style: TextStyle(height: 1.5, color: context.subdued),
                 ),
                 if (button != null) ...[const Divider(height: 26), button],
               ],
@@ -2772,8 +2820,8 @@ class _ExchangeState extends State<Exchange> {
                     : trip
                     ? 'Hyderabad · Demo collectors'
                     : 'Hyderabad · Demo buyers',
-                style: const TextStyle(
-                  color: forest,
+                style: TextStyle(
+                  color: context.accent,
                   fontWeight: FontWeight.bold,
                   fontSize: 17,
                 ),
@@ -2909,9 +2957,9 @@ class _ExchangeState extends State<Exchange> {
           Padding(
             padding: const EdgeInsets.only(bottom: 14),
             child: Card(
-              color: const Color(0xffe3f4e9),
+              color: context.soft,
               child: ListTile(
-                leading: const Icon(Icons.eco_outlined, color: forest),
+                leading: Icon(Icons.eco_outlined, color: context.accent),
                 title: const Text('Your first delivery'),
                 subtitle: Text(
                   isIndividual
@@ -3145,7 +3193,7 @@ class _ExchangeState extends State<Exchange> {
               ),
               page(
                 'Orders',
-                'Carriers confirm pickup. Buyers confirm delivery and record recovery.',
+                'Show or scan a code at each handover. The buyer records recovery separately.',
                 [
                   if (replay)
                     FilledButton.icon(

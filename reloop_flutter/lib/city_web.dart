@@ -10,9 +10,7 @@ void openCity(String city) {
 
 void openDirections(double lat, double lng, {bool osm = false}) {
   final url = osm
-      ? Uri.https('www.openstreetmap.org', '/directions', {
-          'to': '$lat,$lng',
-        })
+      ? Uri.https('www.openstreetmap.org', '/directions', {'to': '$lat,$lng'})
       : Uri.https('www.google.com', '/maps/dir/', {
           'api': '1',
           'destination': '$lat,$lng',
@@ -37,5 +35,23 @@ void storeSession(String value) {
     }
   } catch (_) {
     /* Storage may be disabled. Keep the in-memory session. */
+  }
+}
+
+const _appearanceKey = 'reloop.appearance';
+String readAppearance() {
+  try {
+    return web.window.localStorage.getItem(_appearanceKey) ?? 'system';
+  } catch (_) {
+    return 'system';
+  }
+}
+
+void storeAppearance(String mode) {
+  web.document.documentElement?.setAttribute('data-theme', mode);
+  try {
+    web.window.localStorage.setItem(_appearanceKey, mode);
+  } catch (_) {
+    /* Private storage may be unavailable; retain the active mode. */
   }
 }

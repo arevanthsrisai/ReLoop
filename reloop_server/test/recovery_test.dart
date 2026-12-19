@@ -1,3 +1,4 @@
+import 'transfer_helper.dart';
 import 'package:test/test.dart';
 import 'package:reloop_server/src/market.dart';
 
@@ -67,20 +68,8 @@ void main() {
     expect(() => call(b, 'accept', booking), throwsFormatException);
     final ref = {'orderId': result['orders'].single['id'], 'method': 'Recycle'};
     expect(() => call(b, 'recover', ref), throwsFormatException);
-    call(c, 'pickup', {
-      ...ref,
-      'code': call(h, 'issueCode', {
-        ...ref,
-        'stage': 'pickup',
-      })['orders'].single['handoffCode'],
-    });
-    call(b, 'deliver', {
-      ...ref,
-      'code': call(c, 'issueCode', {
-        ...ref,
-        'stage': 'deliver',
-      })['orders'].single['handoffCode'],
-    });
+    handover(call,h,c,ref['orderId'] as int);
+    handover(call,b,c,ref['orderId'] as int);
     expect(() => call(r, 'recover', ref), throwsFormatException);
     expect(
       () => call(b, 'recover', {...ref, 'method': 'Disposed'}),
@@ -159,20 +148,7 @@ void main() {
       })['offers'].single;
       final order = call(h, 'agree', {'offerId': offer['id']})['orders'].single;
       final ref = {'orderId': order['id']};
-      call(r, 'pickup', {
-        ...ref,
-        'code': call(h, 'issueCode', {
-          ...ref,
-          'stage': 'pickup',
-        })['orders'].single['handoffCode'],
-      });
-      call(r, 'deliver', {
-        ...ref,
-        'code': call(r, 'issueCode', {
-          ...ref,
-          'stage': 'deliver',
-        })['orders'].single['handoffCode'],
-      });
+      handover(call,h,r,order['id']);
       final out = call(r, 'recover', {...ref, 'method': 'Repair'});
       expect(out['orders'].single['co2Kg'], isNull);
       expect(out['impact']['coveredKg'], 0);

@@ -17,6 +17,7 @@ dependencies:
   flutter_map: ^8.4.0
   latlong2: ^0.10.1
   geolocator: ^14.2.0
+  zxing2: ^0.2.4
 
 dev_dependencies:
   flutter_test:

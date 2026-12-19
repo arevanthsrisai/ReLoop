@@ -1,3 +1,4 @@
+import 'transfer_helper.dart';
 import 'dart:convert';
 
 import 'package:reloop_server/src/market.dart';
@@ -189,35 +190,16 @@ void main() {
         'Allocation changed',
       );
       final ref = {'orderId': o['id']};
-      final pickup = {...ref, 'stage': 'pickup'};
-      expect(() => act(carrier, 'issueCode', pickup), throwsFormatException);
-      final code = act(
-        seller,
-        'issueCode',
-        pickup,
-      )['orders'].single['handoffCode'];
-      expect(act(carrier, 'snapshot')['orders'].single['handoffCode'], isNull);
-      expect(() => act(carrier, 'pickup', ref), throwsFormatException);
-      expect(
-        () => act(buyer, 'pickup', {...ref, 'code': code}),
-        throwsFormatException,
-      );
-      act(carrier, 'pickup', {...ref, 'code': code});
-      expect(() => act(carrier, 'cancel', ref), throwsFormatException);
-      expect(() => act(carrier, 'deliver', ref), throwsFormatException);
-      final delivery = act(carrier, 'issueCode', {
-        ...ref,
-        'stage': 'deliver',
-      })['orders'].single;
-      act(carrier, 'deliver', {
-        ...ref,
-        'code': delivery['handoffCode'],
-        'receivedKg': 9,
-      });
+      expect(() => act(carrier,'issueTransfer',{...ref,'leg':o['handoverSteps'].single['leg'],'quantity':10}),throwsFormatException);
+      final partial=handover(act,seller,carrier,o['id'],quantity:9);
+      expect(partial['orders'].single['status'],'Accepted');
+      expect(() => act(carrier,'recover',{...ref,'method':'Recycle'}),throwsFormatException);
+      expect(() => act(carrier,'cancel',ref),throwsFormatException);
+      handover(act,seller,carrier,o['id'],quantity:1);
       final recovery = {...ref, 'method': 'Recycle'};
       expect(() => act(seller, 'recover', recovery), throwsFormatException);
       final recovered = act(carrier, 'recover', recovery);
-      expect(recovered['impact']['recoveredKg'], 9);
+      expect(recovered['impact']['recoveredKg'], 10);
       expect(recovered['impact']['freight'], 0);
       expect(recovered['earnings'], 0);
       expect(() => act(carrier, 'recover', recovery), throwsFormatException);

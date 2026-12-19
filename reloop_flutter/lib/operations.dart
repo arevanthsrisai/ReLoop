@@ -252,6 +252,7 @@ extension _Operations on _ExchangeState {
         !expiry.isAfter(DateTime.now())) {
       return [const Text('Reservation expired. Refresh to check its status.')];
     }
+    final qr = o['handoverSteps'] is List;
     final active = accepted || collected;
     final secure =
         active && !simulation && !judging && o['secureHandoff'] == true;
@@ -278,12 +279,13 @@ extension _Operations on _ExchangeState {
       child: Text(label),
     );
     return [
-      if (secure && issuer) ...[
+      if (qr) ...transferSteps(o),
+      if (!qr && secure && issuer) ...[
         if (showCode)
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: mint,
+              color: context.soft,
               borderRadius: BorderRadius.circular(10),
             ),
             child: Column(
@@ -296,8 +298,8 @@ extension _Operations on _ExchangeState {
                   excludeSemantics: true,
                   child: Text(
                     '${o['handoffCode']}',
-                    style: const TextStyle(
-                      color: forest,
+                    style: TextStyle(
+                      color: context.accent,
                       fontSize: 24,
                       fontWeight: FontWeight.bold,
                       letterSpacing: 2,
@@ -315,7 +317,7 @@ extension _Operations on _ExchangeState {
           child: Text(showCode ? 'Replace $step code' : 'Issue $step code'),
         ),
       ],
-      if (active && (accepted ? driver : receiver)) ...[
+      if (!qr && active && (accepted ? driver : receiver)) ...[
         if (secure && !issuer) Text('Ask the $from for the $step code.'),
         FilledButton(
           onPressed: () => secure
@@ -350,19 +352,19 @@ extension _Operations on _ExchangeState {
         Wrap(
           spacing: 8,
           children: [
-            if (accepted && driver)
+            if (accepted && driver && o['pickedQuantity'] == null)
               secondary(
                 'failPickup',
                 'Report failed pickup',
                 'The buyer can reschedule or cancel this pickup.',
               ),
-            if ((accepted || failed) && receiver)
+            if ((accepted || failed) && receiver && o['pickedQuantity'] == null)
               secondary(
                 'cancel',
                 'Cancel order',
                 'Cancel this booking before collection?',
               ),
-            if (collected && receiver)
+            if (collected && receiver && o['deliveredQuantity'] == null)
               secondary(
                 'reject',
                 'Reject delivery',

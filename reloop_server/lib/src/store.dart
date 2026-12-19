@@ -81,6 +81,14 @@ Future<J> _marketRows(String action, J p) => pool.runTx((tx) async {
         parameters: {'scope': scope},
       );
     }
+    if (_transferActions.contains(action)) {
+      // The session could have been revoked while waiting on the workspace.
+      final stillSignedIn = await tx.execute(
+        Sql.named('SELECT id FROM public.rl_person WHERE id=@uid AND session_hash=@session FOR SHARE'),
+        parameters: {'uid': user!['id'], 'session': account},
+      );
+      if (stillSignedIn.isEmpty) reject('Sign in again');
+    }
     // Copy the marked catalog once under the private workspace lock. The source
     // stays read-only; local ownership permits single-user demo interactions.
     if (!readonly &&
@@ -220,7 +228,9 @@ WITH chosen AS MATERIALIZED (
     parameters: {
       'scope': scope,
       'uid': current['id'],
-      'action': action,
+      'action': _transferActions.contains(action) && output['error'] != null
+          ? 'invalidTransfer'
+          : action,
       'id': p['orderId'] is int
           ? p['orderId']
           : changes.isEmpty
