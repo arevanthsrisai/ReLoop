@@ -8,51 +8,82 @@ import 'forest.dart';
 final List forest = jsonDecode(
   utf8.decode(gzip.decode(base64Decode(modelData))),
 );
+
+// A decoded channel has 256 possible values. Count them instead of sorting
+// thousands of doubles per crop. Keep gray as R+G+B until the last step.
+class _Histogram {
+  _Histogram(this.offset, int bins, [this.divisor = 1])
+    : counts = Uint16List(bins);
+  final Uint16List counts;
+  final int offset, divisor;
+  int n = 0, sum = 0, squares = 0;
+
+  void add(int value) {
+    counts[value + offset]++;
+    n++;
+    sum += value;
+    squares += value * value;
+  }
+
+  void appendTo(List<double> out) {
+    out.add(sum / (n * divisor));
+    out.add(sqrt(n * squares - sum * sum) / (n * divisor));
+    // Interpolate the same zero-based ranks as tools/train.py in one pass.
+    var bin = 0, cumulative = counts.first;
+    int at(int rank) {
+      while (cumulative <= rank) {
+        cumulative += counts[++bin];
+      }
+      return bin - offset;
+    }
+
+    for (final q in const [.1, .5, .9]) {
+      final rank = q * (n - 1);
+      final lower = at(rank.floor());
+      final upper = at(rank.ceil());
+      out.add((lower + (rank - rank.floor()) * (upper - lower)) / divisor);
+    }
+  }
+}
+
 List<double> features(img.Image image) {
   final out = <double>[];
-  for (final margin in [0, 12, 24]) {
-    final channels = List.generate(10, (_) => <double>[]);
-    final last = List.filled(64, 0.0);
+  // decodePhoto already produces uint8; normalize direct callers too.
+  if (image.format != img.Format.uint8) {
+    image = image.convert(format: img.Format.uint8, numChannels: 3);
+  }
+  for (final margin in const [0, 12, 24]) {
+    final channels = [
+      for (var i = 0; i < 3; i++) _Histogram(0, 256),
+      for (var i = 0; i < 3; i++) _Histogram(255, 511),
+      _Histogram(0, 256),
+      for (var i = 0; i < 3; i++) _Histogram(0, 766, 3),
+    ];
+    final last = List.filled(64, 0);
     for (var y = margin; y < 64 - margin; y++) {
-      var prev = 0.0;
+      var prev = 0;
       for (var x = margin; x < 64 - margin; x++) {
         final pix = image.getPixel(
           x * image.width ~/ 64,
           y * image.height ~/ 64,
         );
-        final r = pix.r.toDouble(),
-            g = pix.g.toDouble(),
-            b = pix.b.toDouble(),
-            v = (r + g + b) / 3;
-        final vals = [
-          r,
-          g,
-          b,
-          r - g,
-          g - b,
-          r - b,
-          max(r, max(g, b)) - min(r, min(g, b)),
-          v,
-        ];
-        for (var i = 0; i < 8; i++) {
-          channels[i].add(vals[i]);
-        }
+        final r = pix.r.toInt(), g = pix.g.toInt(), b = pix.b.toInt();
+        final v = r + g + b;
+        channels[0].add(r);
+        channels[1].add(g);
+        channels[2].add(b);
+        channels[3].add(r - g);
+        channels[4].add(g - b);
+        channels[5].add(r - b);
+        channels[6].add(max(r, max(g, b)) - min(r, min(g, b)));
+        channels[7].add(v);
         if (y > margin) channels[8].add((v - last[x]).abs());
         if (x > margin) channels[9].add((v - prev).abs());
         last[x] = prev = v;
       }
     }
     for (final c in channels) {
-      c.sort();
-      final m = c.reduce((a, b) => a + b) / c.length;
-      out.addAll([
-        m,
-        sqrt(c.fold<double>(0, (sum, v) => sum + (v - m) * (v - m)) / c.length),
-      ]);
-      for (final q in [.1, .5, .9]) {
-        final k = q * (c.length - 1);
-        out.add(c[k.floor()] + (k - k.floor()) * (c[k.ceil()] - c[k.floor()]));
-      }
+      c.appendTo(out);
     }
   }
   return out;

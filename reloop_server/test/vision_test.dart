@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
@@ -6,6 +7,7 @@ import 'package:image/image.dart' as img;
 import 'package:reloop_server/src/fallback.dart';
 import 'package:reloop_server/src/market.dart';
 import 'package:test/test.dart';
+import '../tool/evaluate.dart' as evaluation;
 
 const result = {
   'materialCategory': 'Plastic',
@@ -30,6 +32,35 @@ http.Response completion() => http.Response(
   200,
 );
 void main() {
+  test('split audit excludes duplicate training and evaluation content', () {
+    final audit = evaluation.auditSplit({
+      'metal1.jpg': 'a',
+      'glass2.jpg': 'a',
+      'plastic6.jpg': 'b',
+      'paper11.jpg': 'b',
+      'cardboard1.jpg': 'c',
+      'metal3.jpg': 'd',
+    });
+    expect(audit.clean, ['cardboard1.jpg']);
+    expect(audit.crossSplit, ['metal1.jpg']);
+    expect(
+      audit.repeatedTest,
+      unorderedEquals(['plastic6.jpg', 'paper11.jpg']),
+    );
+  });
+  test('evaluation separates accuracy, recall, coverage and confusion', () {
+    final summary = evaluation.summarize([
+      (actual: 'Glass', predicted: 'Glass', us: 1000),
+      (actual: 'Glass', predicted: 'Metal', us: 2000),
+      (actual: 'Glass', predicted: 'Unknown', us: 3000),
+    ]);
+    expect(summary['acceptedAccuracy'], .5);
+    expect(summary['recall'], 1 / 3);
+    expect(summary['coverage'], 2 / 3);
+    expect(summary['p95Ms'], 3);
+    expect(summary['predictions']['Unknown'], 1);
+    expect(summary['predictions']['Metal'], 1);
+  });
   final paths = Platform.environment['RELOOP_VISION_CHECK_JPEGS'];
   if (paths != null) {
     test(
@@ -56,6 +87,150 @@ void main() {
       timeout: const Timeout(Duration(minutes: 2)),
     );
   }
+  test(
+    'an auth denial suppresses further scans until credential rotation',
+    () async {
+      var calls = 0;
+      Future<J> send(String credential) => scanPhoto(
+        photo,
+        credential,
+        environment: {},
+        clientFactory: () => MockClient((_) async {
+          calls++;
+          return calls == 1 ? http.Response('', 401) : completion();
+        }),
+      );
+      expect((await send('denied'))['source'], 'ReLoop classifier');
+      expect((await send('denied'))['source'], 'ReLoop classifier');
+      expect(calls, 1);
+      expect((await send('rotated'))['source'], 'NVIDIA Nemotron');
+      expect(calls, 2);
+    },
+  );
+  test(
+    'one half-open probe, failed probes reopen and Unknown resets',
+    () async {
+      var now = Duration.zero;
+      final breaker = VisionCircuitBreaker(elapsed: () => now);
+      final pending = Completer<http.Response>();
+      final entered = Completer<void>();
+      var calls = 0;
+      Future<J> send() => scanPhoto(
+        photo,
+        'test',
+        environment: {},
+        circuitBreaker: breaker,
+        clientFactory: () => MockClient((_) async {
+          calls++;
+          if (calls == 1) return http.Response('', 429);
+          if (calls == 2) {
+            entered.complete();
+            return pending.future;
+          }
+          if (calls == 3)
+            return http.Response(
+              completion().body.replaceAll('Plastic', 'Unknown'),
+              200,
+            );
+          return completion();
+        }),
+      );
+      expect((await send())['source'], 'ReLoop classifier');
+      now = const Duration(seconds: 59);
+      expect((await send())['source'], 'ReLoop classifier');
+      expect(calls, 1);
+      now = const Duration(minutes: 1);
+      final probe = send();
+      await entered.future;
+      expect((await send())['source'], 'ReLoop classifier');
+      expect(calls, 2);
+      pending.complete(http.Response('', 503));
+      expect((await probe)['source'], 'ReLoop classifier');
+      expect((await send())['source'], 'ReLoop classifier');
+      expect(calls, 2);
+      now = const Duration(minutes: 2);
+      final unknown = await send();
+      expect(unknown['source'], 'NVIDIA Nemotron');
+      expect(unknown['materialCategory'], 'Unknown');
+      expect((await send())['materialCategory'], 'Plastic');
+      expect(calls, 4);
+    },
+  );
+  test(
+    'same-key models skip 401 until the bounded auth cooldown ends',
+    () async {
+      var now = Duration.zero;
+      final breaker = VisionCircuitBreaker(elapsed: () => now);
+      var calls = 0;
+      Future<J> send() => scanPhoto(
+        photo,
+        'test',
+        circuitBreaker: breaker,
+        environment: {'NVIDIA_VERIFIED_VISION_MODEL': 'other'},
+        clientFactory: () => MockClient((_) async {
+          calls++;
+          return calls == 1 ? http.Response('', 401) : completion();
+        }),
+      );
+      expect((await send())['source'], 'ReLoop classifier');
+      now = const Duration(seconds: 299);
+      expect((await send())['source'], 'ReLoop classifier');
+      expect(calls, 1);
+      now = const Duration(minutes: 5);
+      expect((await send())['source'], 'NVIDIA Nemotron');
+      expect(calls, 2);
+    },
+  );
+  test('repeated 5xx opens only the failing model', () async {
+    var calls = 0;
+    final breaker = VisionCircuitBreaker();
+    Future<J> send({bool alt = false}) => scanPhoto(
+      photo,
+      'test',
+      circuitBreaker: breaker,
+      environment: {if (alt) 'NVIDIA_VERIFIED_VISION_MODEL': 'alternate'},
+      clientFactory: () => MockClient((request) async {
+        calls++;
+        return jsonDecode(request.body)['model'] == 'alternate'
+            ? completion()
+            : http.Response('', 503);
+      }),
+    );
+    expect((await send())['source'], 'ReLoop classifier');
+    expect((await send())['source'], 'ReLoop classifier');
+    expect(calls, 2);
+    expect((await send(alt: true))['source'], 'NVIDIA alternate');
+    expect(calls, 3);
+  });
+  test(
+    'integer feature counts preserve zero variance and signed differences',
+    () {
+      final flat = img.Image(width: 64, height: 64)
+        ..clear(img.ColorRgb8(0, 255, 1));
+      final values = features(flat);
+      expect(values, hasLength(150));
+      for (final offset in [0, 50, 100]) {
+        expect(values.sublist(offset + 15, offset + 20), [
+          -255,
+          0,
+          -255,
+          -255,
+          -255,
+        ]);
+        expect(values[offset + 35], 256 / 3);
+        expect(values[offset + 36], 0);
+      }
+      for (var y = 0; y < 64; y++) {
+        for (var x = 0; x < 32; x++) {
+          flat.setPixelRgb(x, y, 255, 0, 255);
+        }
+      }
+      final split = features(flat);
+      expect(split.sublist(0, 5), [127.5, 127.5, 0, 127.5, 255]);
+      expect(split[40], 0);
+      expect(split[45], closeTo((510 - 256) / (3 * 63), 1e-10));
+    },
+  );
   test('hidden RGB values never survive transparent PNG decoding', () {
     final hidden = img.Image(width: 64, height: 64, numChannels: 4)
       ..clear(img.ColorRgba8(255, 0, 0, 0));
@@ -78,6 +253,7 @@ void main() {
           photo,
           'test',
           environment: {},
+          circuitBreaker: VisionCircuitBreaker(),
           clientFactory: () => MockClient((req) async {
             hits++;
             return hits == 1 ? http.Response('', status) : completion();
@@ -98,6 +274,7 @@ void main() {
         photo,
         'test',
         environment: {},
+        circuitBreaker: VisionCircuitBreaker(),
         clientFactory: () => MockClient(
           (req) async => http.Response(
             completion().body.replaceAll(
@@ -158,6 +335,7 @@ void main() {
         photo,
         'test',
         environment: {},
+        circuitBreaker: VisionCircuitBreaker(),
         clientFactory: () => MockClient(
           (req) async =>
               http.Response('${' ' * 65536}${completion().body}', 200),
@@ -213,6 +391,7 @@ void main() {
           {...photo, ...bad},
           'test',
           environment: {},
+          circuitBreaker: VisionCircuitBreaker(),
           clientFactory: () => throw StateError('unexpected request'),
         ),
         throwsFormatException,
@@ -232,6 +411,7 @@ void main() {
         photo,
         'test',
         environment: {'NVIDIA_VERIFIED_VISION_MODEL': 'alternate'},
+        circuitBreaker: VisionCircuitBreaker(),
         clientFactory: () => MockClient((req) async {
           requests.add(req);
           return requests.length == 1 ? http.Response('', 503) : completion();
@@ -256,6 +436,7 @@ void main() {
       photo,
       'test',
       environment: {'NVIDIA_VERIFIED_VISION_MODEL': 'alternate'},
+      circuitBreaker: VisionCircuitBreaker(),
       attemptLimit: const Duration(milliseconds: 30),
       clientFactory: () => MockClient((req) async {
         if (++count == 1)

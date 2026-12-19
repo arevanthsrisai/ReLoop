@@ -4,7 +4,11 @@ Future<J> scan(J p, String? localKey) async {
   final token = hash(text(p, 'token'));
   final auth = await pool.execute(
     Sql.named(
-      r"SELECT 1 FROM loop_state, jsonb_array_elements(data->'users') u WHERE u->>'session'=@token AND (u->>'expires')::bigint>extract(epoch from now())*1000 LIMIT 1",
+      r'''SELECT 1 FROM public.rl_person u JOIN public.rl_control c ON c.id=1 AND c.enabled
+      WHERE u.session_hash=@token AND (u.body->>'expires')::bigint>extract(epoch from now())*1000
+      UNION ALL SELECT 1 FROM public.loop_state l JOIN public.rl_control c ON c.id=1 AND NOT c.enabled
+      CROSS JOIN LATERAL jsonb_array_elements(l.data->'users') u
+      WHERE l.id=1 AND u->>'session'=@token AND (u->>'expires')::bigint>extract(epoch from now())*1000 LIMIT 1''',
     ),
     parameters: {'token': token},
   );
@@ -57,11 +61,70 @@ Iterable<_Target> _targets(
   }
 }
 
+// Per isolate: never retain the credential, payload, user or response. Use
+// elapsed time so a wall-clock adjustment cannot extend a provider outage.
+final _visionCircuit = VisionCircuitBreaker();
+
+class _Circuit {
+  int failures = 0;
+  Duration? retryAt;
+  bool probing = false;
+}
+
+class VisionCircuitBreaker {
+  VisionCircuitBreaker({Duration Function()? elapsed}) {
+    final clock = Stopwatch()..start();
+    _elapsed = elapsed ?? () => clock.elapsed;
+  }
+
+  late final Duration Function() _elapsed;
+  final _states = <String, _Circuit>{};
+  final _denied = <String, Duration>{};
+
+  String _credential(_Target target) =>
+      hash(jsonEncode([target.uri.toString(), target.key]));
+
+  bool _canAttempt(_Target target) =>
+      _elapsed() >= (_denied[_credential(target)] ?? Duration.zero) &&
+      _available(_state(target));
+
+  _Circuit _state(_Target target) {
+    final id = hash(
+      jsonEncode([target.uri.toString(), target.model, target.key]),
+    );
+    final existing = _states[id];
+    if (existing != null) return existing;
+    if (_states.length >= 16) _states.remove(_states.keys.first);
+    return _states[id] = _Circuit();
+  }
+
+  bool _available(_Circuit state) =>
+      !state.probing && (state.retryAt == null || _elapsed() >= state.retryAt!);
+
+  void _failed(_Target target, _Circuit state, int? status) {
+    final denied = status == 401 || status == 403;
+    state.failures++;
+    if (!denied && status != 429 && state.failures < 2 && !state.probing) {
+      return;
+    }
+    state.probing = false;
+    state.retryAt =
+        _elapsed() +
+        (denied ? const Duration(minutes: 5) : const Duration(minutes: 1));
+    // 401 rejects the credential; 403 may only deny a particular model.
+    if (status == 401) {
+      if (_denied.length >= 16) _denied.remove(_denied.keys.first);
+      _denied[_credential(target)] = state.retryAt!;
+    }
+  }
+}
+
 Future<J> scanPhoto(
   J p,
   String? localKey, {
   Map<String, String>? environment,
   http.Client Function()? clientFactory,
+  VisionCircuitBreaker? circuitBreaker,
   Duration attemptLimit = const Duration(seconds: 6),
 }) async {
   final mime = p['mime'];
@@ -70,11 +133,12 @@ Future<J> scanPhoto(
     reject('Choose a JPEG, PNG or WebP image');
   final encoded = text(p, 'image', max: 440000);
   final photo = decodeUpload(encoded, mime);
+  final breaker = circuitBreaker ?? _visionCircuit;
   final targets = _targets(
     p,
     localKey,
     environment ?? Platform.environment,
-  ).toList();
+  ).where(breaker._canAttempt).toList();
   final initialCount = targets.length;
   if (targets.isEmpty) return classifyPhoto(photo);
   final String image;
@@ -95,38 +159,59 @@ Future<J> scanPhoto(
     }
     final remaining = budget - clock.elapsed;
     if (remaining <= Duration.zero) break;
-    final client = clientFactory?.call() ?? http.Client();
+    if (!breaker._canAttempt(target)) continue;
+    final state = breaker._state(target);
+    // Exactly one probe after cooldown. Ignore pre-outage completions.
+    final probe = state.retryAt != null;
+    state.probing = probe;
+    http.Client? client;
     try {
+      client = clientFactory?.call() ?? http.Client();
       final parsed = await _requestScan(
         client,
         target,
         image,
       ).timeout(remaining < attemptLimit ? remaining : attemptLimit);
-      if (parsed?['materialCategory'] == 'Unknown')
-        return uncertainScan(target.source);
-      if (parsed != null) {
-        final description = parsed['description'] as String;
-        return {
-          ...parsed,
-          'source': target.source,
-          'suggestedRecoveryMethods': recoveryTips(parsed['materialCategory']),
-          'description': description.length <= 220
-              ? 'Suggestion only. $description'
-              : 'Suggestion only. Confirm material and condition before listing.',
-        };
+      if (parsed == null) throw const FormatException('No scan');
+      if (probe || state.retryAt == null) {
+        state.retryAt = null;
+        state.probing = false;
+        state.failures = 0;
       }
-    } on _TemporaryFailure {
-      if (index < initialCount) targets.add(target);
+      if (parsed['materialCategory'] == 'Unknown')
+        return uncertainScan(target.source);
+      final description = parsed['description'] as String;
+      return {
+        ...parsed,
+        'source': target.source,
+        'suggestedRecoveryMethods': recoveryTips(parsed['materialCategory']),
+        'description': description.length <= 220
+            ? 'Suggestion only. $description'
+            : 'Suggestion only. Confirm material and condition before listing.',
+      };
     } catch (e) {
-      stderr.writeln('Vision scan failure: ${e.runtimeType}');
+      final status = e is _VisionHttpFailure ? e.status : null;
+      if (probe || state.retryAt == null) {
+        breaker._failed(target, state, status);
+      }
+      if (index < initialCount &&
+          breaker._available(state) &&
+          const [500, 502, 503, 504].contains(status)) {
+        targets.add(target);
+      }
+      if (status == null)
+        stderr.writeln('Vision scan failure: ${e.runtimeType}');
     } finally {
-      client.close();
+      client?.close();
     }
   }
   return classifyPhoto(photo);
 }
 
-class _TemporaryFailure implements Exception {}
+class _VisionHttpFailure implements Exception {
+  _VisionHttpFailure(this.status);
+  final int status;
+}
 
 Future<J?> _requestScan(
   http.Client client,
@@ -170,9 +255,7 @@ Future<J?> _requestScan(
   final response = await client.send(request);
   if (response.statusCode != 200) {
     stderr.writeln('Vision HTTP ${response.statusCode}');
-    if (const [500, 502, 503, 504].contains(response.statusCode))
-      throw _TemporaryFailure();
-    return null;
+    throw _VisionHttpFailure(response.statusCode);
   }
   final bytes = <int>[];
   await for (final chunk in response.stream) {
