@@ -8,6 +8,10 @@ import 'package:image_picker/image_picker.dart';
 import 'brand.dart';
 import 'city_stub.dart' if (dart.library.js_interop) 'city_web.dart';
 part 'workflows.dart';
+part 'circularity.dart';
+
+const qualities = ['Mixed', 'Sorted', 'Ready'];
+const methods = ['Reuse', 'Repair', 'Remanufacture', 'Recycle'];
 
 typedef J = Map<String, dynamic>;
 const kinds = [
@@ -35,7 +39,8 @@ void main() => runApp(
 );
 
 class Exchange extends StatefulWidget {
-  const Exchange({super.key, this.exchange});
+  const Exchange({super.key, this.exchange, this.pickPhoto});
+  final Future<XFile?> Function(ImageSource)? pickPhoto;
   final Future<J> Function(String, J)? exchange;
   @override
   State<Exchange> createState() => _ExchangeState();
@@ -55,9 +60,22 @@ class _ExchangeState extends State<Exchange> {
   bool register = true, busy = false, demo = false;
   J state = {};
   bool live = false;
+  bool get cityDemo => state['cityDemo'] == true;
+  bool get simulation => demo || cityDemo;
   bool get judging => state['judging'] == true;
-  bool get buyer => ['Industry', 'Recycler'].contains(user['role']);
-  bool get carrier => ['Transporter', 'Collector'].contains(user['role']);
+  bool get buyer => [
+    'Industry',
+    'Recycler',
+    'Aggregator',
+    'Manufacturer',
+    'Repairer',
+  ].contains(user['role']);
+  bool get carrier => [
+    'Transporter',
+    'Collector',
+    'Municipal',
+    'Aggregator',
+  ].contains(user['role']);
   final email = TextEditingController(),
       password = TextEditingController(),
       name = TextEditingController(),
@@ -73,7 +91,13 @@ class _ExchangeState extends State<Exchange> {
   }
 
   Future<J> send(String action, [J data = const {}]) async {
-    final payload = {'token': token, 'demo': demo, 'live': live, ...data};
+    final payload = {
+      'token': token,
+      'demo': demo,
+      'live': live,
+      if (cityDemo) 'cityDemo': true,
+      ...data,
+    };
     if (widget.exchange != null) return widget.exchange!(action, payload);
     if (api == null) {
       var host = const String.fromEnvironment('API_URL');
@@ -116,11 +140,43 @@ class _ExchangeState extends State<Exchange> {
   }
 
   Future<void> update(String a, [J data = const {}]) => run(() async {
-    state = await send(a, data);
+    while (true) {
+      try {
+        state = await send(a, data);
+        break;
+      } on FormatException {
+        rethrow;
+      } catch (_) {
+        if (!data.containsKey('requestId') || !mounted) rethrow;
+        final retry = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            scrollable: true,
+            title: const Text('Publication not confirmed'),
+            content: const Text(
+              'The connection was interrupted. Retry the same post without creating a duplicate.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Close'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Retry post'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || retry != true) return;
+      }
+    }
     final confirmation = switch (a) {
+      'combine' => 'Requests combined.',
       'accept' => 'Order booked. See Orders for pickup.',
       'pickup' => 'Pickup confirmed. The buyer can now confirm delivery.',
-      'deliver' => 'Delivery confirmed. See Impact for the material passport.',
+      'deliver' => 'Delivery confirmed. Record recovery in Orders.',
+      'recover' => 'Recovery recorded. See Impact for the updated passport.',
       'supply' || 'demand' || 'trip' => 'Post published.',
       'decideOffer' =>
         data['shortlist'] == true ? 'Offer shortlisted.' : 'Offer declined.',
@@ -190,7 +246,8 @@ class _ExchangeState extends State<Exchange> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Row(
+                          const Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               Icon(Icons.all_inclusive, size: 42, color: mint),
                               SizedBox(width: 10),
@@ -232,6 +289,11 @@ class _ExchangeState extends State<Exchange> {
                               'Recycler',
                               'Transporter',
                               'Collector',
+                              'Commercial',
+                              'Aggregator',
+                              'Repairer',
+                              'Manufacturer',
+                              'Municipal',
                             ],
                             role,
                             'Account type',
@@ -245,25 +307,49 @@ class _ExchangeState extends State<Exchange> {
                           secret: true,
                         ),
                         FilledButton(
-                          onPressed: () => run(() async {
-                            final r = await send(
-                              register ? 'register' : 'login',
-                              {
-                                'name': name.text,
-                                'email': email.text,
-                                'password': password.text,
-                                'location': city.text,
-                                'role': role,
-                              },
-                            );
-                            token = r['token'];
-                            password.clear();
-                            state = await send('snapshot');
-                          }),
-                          child: Text(register ? 'Create account' : 'Sign in'),
+                          onPressed: busy
+                              ? null
+                              : () => run(() async {
+                                  final r = await send(
+                                    register ? 'register' : 'login',
+                                    {
+                                      'name': name.text,
+                                      'email': email.text,
+                                      'password': password.text,
+                                      'location': city.text,
+                                      'role': role,
+                                    },
+                                  );
+                                  token = r['token'];
+                                  password.clear();
+                                  state = await send('snapshot');
+                                }),
+                          child: busy
+                              ? Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const SizedBox.square(
+                                      dimension: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Flexible(
+                                      child: Text(
+                                        register
+                                            ? 'Creating account…'
+                                            : 'Signing in…',
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              : Text(register ? 'Create account' : 'Sign in'),
                         ),
                         TextButton(
-                          onPressed: () => setState(() => register = !register),
+                          onPressed: busy
+                              ? null
+                              : () => setState(() => register = !register),
                           child: Text(
                             register
                                 ? 'Already registered? Sign in'
@@ -283,7 +369,9 @@ class _ExchangeState extends State<Exchange> {
   );
   Future<void> create(String type) async {
     final trip = type == 'trip', supply = type == 'supply';
-    final loc = TextEditingController(text: user['location']),
+    final loc = TextEditingController(
+          text: cityDemo ? 'Hyderabad' : user['location'],
+        ),
         kg = TextEditingController(),
         price = TextEditingController(),
         km = TextEditingController(),
@@ -294,7 +382,58 @@ class _ExchangeState extends State<Exchange> {
         recovery = TextEditingController();
     final hub = TextEditingController(), delivery = TextEditingController();
     String mat = 'PET', msg = '', cadence = 'Once';
-    bool scanning = false, allowFallback = false;
+    bool scanning = false, allowFallback = false, localOnly = false;
+    String grade = supply ? 'Mixed' : 'Any', plan = 'Auto';
+    Future<void> scan(
+      BuildContext ctx,
+      StateSetter refresh,
+      ImageSource source,
+    ) async {
+      refresh(() => scanning = true);
+      try {
+        final f = widget.pickPhoto != null
+            ? await widget.pickPhoto!(source)
+            : await ImagePicker().pickImage(
+                source: source,
+                maxWidth: 720,
+                maxHeight: 720,
+                imageQuality: 70,
+              );
+        if (!ctx.mounted || f == null) return;
+        final bytes = base64Encode(await f.readAsBytes());
+        if (!ctx.mounted) return;
+        final mime = f.mimeType ?? 'image/jpeg';
+        if (bytes.length > 440000) {
+          throw const FormatException(
+            'Use a smaller photo or enter details manually.',
+          );
+        }
+        final result = await send('scan', {
+          'image': bytes,
+          'allowVisionFallback': allowFallback,
+          'mime': mime,
+        });
+        if (!ctx.mounted) return;
+        final known = kinds.contains(result['materialCategory']);
+        mat = known ? result['materialCategory'] : 'Other';
+        listingTitle.text = result['listingTitle'] ?? '';
+        subtype.text = result['probableSubtype'] ?? '';
+        condition.text = result['visibleCondition'] ?? '';
+        recovery.text = (result['suggestedRecoveryMethods'] ?? const []).join(
+          '; ',
+        );
+        desc.text = result['description'] ?? '';
+        msg =
+            "Source: ${result['source'] ?? 'not reported'}. ${known ? 'Check the suggestion' : 'Material uncertain'} and correct the fields below before publishing.";
+      } on FormatException catch (e) {
+        msg = e.message;
+      } catch (_) {
+        msg = 'Could not classify this photo. Select the material manually.';
+      } finally {
+        if (ctx.mounted) refresh(() => scanning = false);
+      }
+    }
+
     final data = await showDialog<J>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -328,60 +467,25 @@ class _ExchangeState extends State<Exchange> {
                     ),
                   ),
                   OutlinedButton.icon(
-                    icon: const Icon(Icons.add_a_photo_outlined),
-                    label: Text(scanning ? 'Identifying…' : 'Scan a photo'),
+                    icon: const Icon(Icons.camera_alt_outlined),
+                    label: const Text('Take photo'),
                     onPressed: scanning
                         ? null
-                        : () async {
-                            refresh(() => scanning = true);
-                            try {
-                              final f = await ImagePicker().pickImage(
-                                source: ImageSource.gallery,
-                                maxWidth: 720,
-                                maxHeight: 720,
-                                imageQuality: 70,
-                              );
-                              if (f == null) return;
-                              final bytes = base64Encode(await f.readAsBytes());
-                              final mime = f.mimeType ?? 'image/jpeg';
-                              if (bytes.length > 440000) {
-                                throw const FormatException(
-                                  'Use a smaller photo or enter details manually.',
-                                );
-                              }
-                              final result = await send('scan', {
-                                'image': bytes,
-                                'allowVisionFallback': allowFallback,
-                                'mime': mime,
-                              });
-                              if (!ctx.mounted) return;
-                              final known = kinds.contains(
-                                result['materialCategory'],
-                              );
-                              mat = known
-                                  ? result['materialCategory']
-                                  : 'Other';
-                              listingTitle.text = result['listingTitle'];
-                              subtype.text = result['probableSubtype'];
-                              condition.text = result['visibleCondition'];
-                              recovery.text =
-                                  (result['suggestedRecoveryMethods'] as List)
-                                      .join('; ');
-                              desc.text = result['description'];
-                              msg = known
-                                  ? "${result['source'] ?? 'NVIDIA'} suggestion. Verify material and fill in any missing details."
-                                  : 'Material uncertain. Select the correct category.';
-                            } on FormatException catch (e) {
-                              msg = e.message;
-                            } catch (_) {
-                              msg = 'Could not classify this photo. Select the material manually.';
-                            } finally {
-                              if (ctx.mounted) refresh(() => scanning = false);
-                            }
-                          },
+                        : () => scan(ctx, refresh, ImageSource.camera),
                   ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: const Text('Scan a photo'),
+                    onPressed: scanning
+                        ? null
+                        : () => scan(ctx, refresh, ImageSource.gallery),
+                  ),
+                  if (scanning) ...[
+                    const LinearProgressIndicator(),
+                    const Text('Identifying…'),
+                  ],
                   const Text(
-                    'ReLoop sends your photo to NVIDIA. If unavailable, a backup classifier estimates material only. Avoid personal information.',
+                    'Photo optional. ReLoop sends it to NVIDIA; the backup classifier estimates material only. Avoid personal information. You can enter or correct all details manually.',
                   ),
                   if (msg.isNotEmpty)
                     Text(msg, style: const TextStyle(color: forest)),
@@ -394,6 +498,29 @@ class _ExchangeState extends State<Exchange> {
                     'Material',
                     (v) => refresh(() => mat = v),
                   ),
+                if (!trip) ...[
+                  dropdown(
+                    [if (!supply) 'Any', ...qualities],
+                    grade,
+                    supply ? 'Material quality' : 'Minimum quality',
+                    (v) => refresh(() => grade = v),
+                  ),
+                  if (!supply) ...[
+                    dropdown(
+                      ['Auto', ...methods],
+                      plan,
+                      'Planned recovery',
+                      (v) => refresh(() => plan = v),
+                    ),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      value: localOnly,
+                      onChanged: (v) => refresh(() => localOnly = v),
+                      title: const Text('Local suppliers only'),
+                      subtitle: const Text('Match within the requested city.'),
+                    ),
+                  ],
+                ],
                 field(
                   kg,
                   trip ? 'Capacity (kg)' : 'Quantity (kg)',
@@ -484,7 +611,15 @@ class _ExchangeState extends State<Exchange> {
                         return;
                       }
                       Navigator.pop(ctx, {
+                        'requestId': DateTime.now().microsecondsSinceEpoch
+                            .toString(),
                         'material': mat,
+                        if (supply) 'quality': grade,
+                        if (!supply && !trip) ...{
+                          'minQuality': grade,
+                          'recovery': plan,
+                          'localOnly': localOnly,
+                        },
                         if (supply) ...{
                           'cadence': cadence,
                           if (hub.text.trim().isNotEmpty)
@@ -528,6 +663,10 @@ class _ExchangeState extends State<Exchange> {
       0,
       (n, x) => n + (x['kg'] as int) * ((x['price'] ?? d['price']) as int),
     );
+    final bookable = r['bookableKg'] ?? (r['left'] == 0 ? d['kg'] : 0);
+    final fixture =
+        demo && (d['round'] != null || d['name'] == 'DEMO • River Polymers');
+    final canBook = bookable > 0 && (r['left'] == 0 || !fixture);
     var cost = '${r['solo']}';
     final chosen = await showDialog<int>(
       context: context,
@@ -541,22 +680,33 @@ class _ExchangeState extends State<Exchange> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 title('${d['kg'] - r['left']} kg matched'),
-                const Text('Same material, within budget • lowest price first'),
+                Text(
+                  r['explanation'] ??
+                      'Same material, within budget • lowest price first',
+                ),
+                if ((r['explanation'] ?? '').contains('CO₂'))
+                  const Text(carbonNote),
                 const Divider(),
                 for (final x in r['parts'])
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(x['name']),
                     subtitle: Text(
-                      "${x['location']}${(x['hub'] ?? '') == '' ? '' : ' · ${x['hub']}'} · ₹${x['price'] ?? d['price']}/kg",
+                      "${x['location']}${(x['hub'] ?? '') == '' ? '' : ' · ${x['hub']}'} · ₹${x['price'] ?? d['price']}/kg${partInfo(x)}",
                     ),
                     trailing: Text("${x['kg']} kg"),
                   ),
                 if (r['left'] > 0)
                   Text(
-                    "Still needed: ${r['left']} kg. Add more supply to book.",
-                  )
-                else ...[
+                    canBook
+                        ? "Book $bookable kg now. ${r['left']} kg will remain open."
+                        : "Still needed: ${r['left']} kg. Add more supply to book.",
+                    style: const TextStyle(
+                      color: forest,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                if (canBook) ...[
                   Text(
                     "Separate pickups: ₹${r['solo']} estimated at ₹180 per pickup point. Lots at the same city hub share one stop.",
                   ),
@@ -606,12 +756,7 @@ class _ExchangeState extends State<Exchange> {
                               Text(
                                 "₹${t['cost']} transport${t['id'] > 0 ? ' · ${t['km']} km detour' : ''}",
                               ),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                              child: Text(
-                                "Estimated total with transport: ₹${base + (t['id'] == -1 ? (int.tryParse(cost) ?? 0) : t['cost'] as int)}",
-                              ),
-                            ),
+                            landed(t, base, cost),
                             if (mine(d))
                               FilledButton(
                                 onPressed: () {
@@ -647,6 +792,7 @@ class _ExchangeState extends State<Exchange> {
       await update('accept', {
         'demandId': d['id'],
         'tripId': chosen,
+        'expectedKg': d['kg'],
         if (chosen == -1) 'pickupCost': int.parse(cost),
         'parts': r['parts'],
       });
@@ -769,6 +915,9 @@ class _ExchangeState extends State<Exchange> {
     String hint,
   ) {
     final trip = type == 'trip', supply = type == 'supply';
+    final groups = type == 'demand' && (buyer || simulation)
+        ? mergeGroups()
+        : const <int, List<J>>{};
     final rows = (state[key] as List).reversed.where(
       (v) =>
           (!ownOnly || mine(v)) &&
@@ -781,32 +930,7 @@ class _ExchangeState extends State<Exchange> {
       hint,
       [
         if (supply) ...[
-          Container(
-            margin: const EdgeInsets.only(bottom: 16),
-            decoration: BoxDecoration(
-              color: forest,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  "${user['name']} · ${user['role']}",
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 20,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  "${user['location']}  /  ${history.where((v) => v['kg'] > 0).length} active lots  /  ${offers.where((o) => ['Pending', 'Countered', 'Shortlisted'].contains(o['status'])).length} open offers",
-                  style: const TextStyle(color: mint),
-                ),
-              ],
-            ),
-          ),
+          dashboard(),
           if (offers.isNotEmpty)
             ExpansionTile(
               key: const PageStorageKey('offers'),
@@ -825,34 +949,19 @@ class _ExchangeState extends State<Exchange> {
               title: const Text('My listing history'),
               children: [for (final h in history.reversed) historyTile(h)],
             ),
-          if (!buyer &&
-              history.any(
-                (v) =>
-                    v['kg'] > 0 &&
-                    (state['demands'] as List).any(
-                      (d) =>
-                          d['material'] == v['material'] &&
-                          v['price'] <= d['price'],
-                    ),
-              ))
+          if (!buyer && opportunities().isNotEmpty)
             ExpansionTile(
               title: const Text('Buyer opportunities'),
               children: [
-                for (final d in state['demands'])
-                  if (history.any(
-                    (v) =>
-                        v['kg'] > 0 &&
-                        v['material'] == d['material'] &&
-                        v['price'] <= d['price'],
-                  ))
-                    tile(
-                      "${d['material']} · ${d['kg']} kg",
-                      "${d['name']} • ${d['location']} • ₹${d['price']}/kg",
-                      button: TextButton(
-                        onPressed: () => match(d),
-                        child: const Text('View collection'),
-                      ),
+                for (final d in opportunities())
+                  tile(
+                    "${d['material']} · ${d['kg']} kg",
+                    "${d['name']} • ${d['location']} • ₹${d['price']}/kg",
+                    button: TextButton(
+                      onPressed: () => match(d),
+                      child: const Text('View collection'),
                     ),
+                  ),
               ],
             ),
           const SizedBox(height: 16),
@@ -922,7 +1031,7 @@ class _ExchangeState extends State<Exchange> {
                   )
                 : tile(
                     "${v['listingTitle'] ?? v['material']}  ·  ${v['kg']} kg",
-                    "${v['name']} • ${v['location']}\n₹${v['price']}/kg  ${v['description'] ?? ''}\n${[if (v['listingTitle'] != null) v['material'], v['probableSubtype'], v['visibleCondition'], ...?(v['suggestedRecoveryMethods'] as List?)].whereType<String>().where((s) => s.isNotEmpty).join(' · ')}${logistics(v).isEmpty ? '' : '\n${logistics(v)}'}",
+                    "${v['name']} • ${v['location']}\n₹${v['price']}/kg  ${v['description'] ?? ''}${listingGrade(v, supply)}\n${[if (v['listingTitle'] != null) v['material'], v['probableSubtype'], v['visibleCondition'], ...?(v['suggestedRecoveryMethods'] as List?)].whereType<String>().where((s) => s.isNotEmpty).join(' · ')}${logistics(v).isEmpty ? '' : '\n${logistics(v)}'}",
                     image: v['image'],
                     button: Wrap(
                       spacing: 8,
@@ -930,8 +1039,8 @@ class _ExchangeState extends State<Exchange> {
                         cityButton(v),
                         if (mine(v) && v['round'] == null) management(v, key),
                         if (supply &&
-                            !mine(v) &&
-                            (buyer || demo) &&
+                            (cityDemo || !mine(v)) &&
+                            (buyer || simulation) &&
                             !offers.any(
                               (o) =>
                                   mine(o) &&
@@ -946,6 +1055,11 @@ class _ExchangeState extends State<Exchange> {
                             onPressed: () => transact('bid', v),
                             child: const Text('Make offer'),
                           ),
+                        if (groups[v['id']] case final group?)
+                          TextButton(
+                            onPressed: () => combine(v, group),
+                            child: const Text('Combine requests'),
+                          ),
                         if (!supply)
                           TextButton.icon(
                             icon: const Icon(Icons.hub_outlined),
@@ -957,7 +1071,7 @@ class _ExchangeState extends State<Exchange> {
                   ),
         ]),
       ],
-      action: demo || supply || (trip ? carrier : buyer)
+      action: simulation || supply || (trip ? carrier : buyer)
           ? FilledButton.icon(
               onPressed: () => create(type),
               icon: const Icon(Icons.add),
@@ -1008,7 +1122,7 @@ class _ExchangeState extends State<Exchange> {
         );
     return LoopShell(
       actions: [
-        if (state['host'] == true && !demo)
+        if (state['host'] == true && !simulation)
           TextButton(
             onPressed: () => run(() async {
               final next = !live;
@@ -1018,7 +1132,9 @@ class _ExchangeState extends State<Exchange> {
             }),
             child: Text(live ? 'Judging' : 'Live'),
           ),
-        if (state['locked'] != true && !judging)
+        if (cityDemo)
+          TextButton(onPressed: toggleCity, child: const Text('Exit demo')),
+        if (state['locked'] != true && !judging && !cityDemo)
           TextButton(
             onPressed: () => run(() async {
               final target = !demo;
@@ -1039,7 +1155,9 @@ class _ExchangeState extends State<Exchange> {
         PopupMenuButton<String>(
           tooltip: 'Profile',
           icon: const Icon(Icons.account_circle_outlined),
-          onSelected: (x) => x == 'profile'
+          onSelected: (x) => x == 'city'
+              ? toggleCity()
+              : x == 'profile'
               ? transact('profile', user)
               : run(() async {
                   await send('logout');
@@ -1057,6 +1175,8 @@ class _ExchangeState extends State<Exchange> {
                 "${user['name']}\n${user['role']} · ${user['location']}",
               ),
             ),
+            if (state['locked'] != true && !simulation)
+              const PopupMenuItem(value: 'city', child: Text('Hyderabad demo')),
             if (state['locked'] != true)
               const PopupMenuItem(
                 value: 'profile',
@@ -1079,7 +1199,7 @@ class _ExchangeState extends State<Exchange> {
           'Demand',
           'demand',
           'Request material',
-          'Match one industrial request with several suppliers.',
+          'Compare eligible lots and transport costs. Book a full or partial match.',
         ),
         market(
           'trips',
@@ -1088,35 +1208,27 @@ class _ExchangeState extends State<Exchange> {
           'Offer transport',
           'Transport quotes by destination, remaining capacity and estimated detour.',
         ),
-        page('Orders', 'Confirm pickup as carrier, then delivery as buyer.', [
-          if (replay)
-            FilledButton.icon(
-              onPressed: () => transact('replay', {}),
-              icon: const Icon(Icons.replay),
-              label: const Text('Repeat PET demo'),
-            ),
-          if (orders.isEmpty)
-            tile('No orders yet', 'Choose a full match under Demand.'),
-          for (final o in orders.reversed)
-            tile(
-              "#${o['id']} · ${o['status']}",
-              "${o['material']} · ${o['kg']} kg → ${o['location']}\n${o['trip']} · ₹${o['cost']}${o['score'] == null ? '' : ' · ${o['score']}/100'}\n${(o['parts'] as List).map((p) => "${p['name']}: ${p['kg']} kg${(p['hub'] ?? '') == '' ? '' : ' at ${p['hub']}'}").join(' • ')}",
-              button: o['status'] == 'Accepted' && o['carrier'] == user['id']
-                  ? TextButton(
-                      onPressed: () => update('pickup', {'orderId': o['id']}),
-                      child: const Text('Confirm pickup'),
-                    )
-                  : o['status'] == 'Collected' && o['owner'] == user['id']
-                  ? TextButton(
-                      onPressed: () => update('deliver', {'orderId': o['id']}),
-                      child: const Text('Confirm delivery'),
-                    )
-                  : null,
-            ),
-        ]),
+        page(
+          'Orders',
+          'Carriers confirm pickup. Buyers confirm delivery and record recovery.',
+          [
+            if (replay)
+              FilledButton.icon(
+                onPressed: () => transact('replay', {}),
+                icon: const Icon(Icons.replay),
+                label: const Text('Repeat PET demo'),
+              ),
+            if (orders.isEmpty)
+              tile(
+                'No orders yet',
+                'Match suppliers under Demand or accept an offer.',
+              ),
+            for (final o in orders.reversed) orderCard(o),
+          ],
+        ),
         page(
           'Impact',
-          judging || demo
+          judging || simulation
               ? 'Simulated orders only. These are not real environmental achievements.'
               : 'Only confirmed deliveries count. Savings compare quotes with an illustrative ₹180 per separate pickup.',
           [
@@ -1131,6 +1243,7 @@ class _ExchangeState extends State<Exchange> {
               '${done.length} completed orders · order-wide ₹${savings.abs()} ${savings < 0 ? 'above separate pickup estimates' : 'estimated transport savings'}',
               icon: Icons.eco,
             ),
+            if (state['impact'] != null) ...impactCards(state['impact']),
             if (state['communityKg'] != null)
               tile(
                 'Community deliveries',
@@ -1140,17 +1253,13 @@ class _ExchangeState extends State<Exchange> {
             if (done.isNotEmpty) ...[
               ...responsiveRows([
                 chart('Delivered weight by material', byMaterial, share: true),
-                chart('Estimated transport costs', {
+                chart('Your orders · transport costs', {
                   'Separate pickups': solo,
                   'Booked transport': actual,
                 }, unit: '₹'),
               ]),
             ],
-            for (final o in done)
-              tile(
-                "Material passport #${o['id']}",
-                "${o['kg']} kg ${o['material']} • ${o['location']}\n${(o['parts'] as List).map((p) => "${p['name']}: ${p['kg']} kg").join(' • ')}\nDelivered ${o['updated']}",
-              ),
+            for (final o in done.toList().reversed) passport(o),
           ],
         ),
       ],
@@ -1160,7 +1269,7 @@ class _ExchangeState extends State<Exchange> {
   @override
   Widget build(BuildContext context) => Column(
     children: [
-      if (judging)
+      if (judging && !cityDemo)
         const Material(
           color: forest,
           child: SafeArea(
@@ -1178,8 +1287,8 @@ class _ExchangeState extends State<Exchange> {
             ),
           ),
         ),
-      if (demo)
-        const Material(
+      if (simulation)
+        Material(
           color: forest,
           child: SafeArea(
             bottom: false,
@@ -1188,7 +1297,9 @@ class _ExchangeState extends State<Exchange> {
               child: Padding(
                 padding: EdgeInsets.all(6),
                 child: Text(
-                  'DEMO  /  Illustrative costs • all roles enabled',
+                  cityDemo
+                      ? 'HYDERABAD  /  Private simulation • all roles enabled'
+                      : 'DEMO  /  Illustrative costs • all roles enabled',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Colors.white),
                 ),

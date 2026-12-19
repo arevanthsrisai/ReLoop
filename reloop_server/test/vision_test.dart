@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
@@ -29,6 +30,127 @@ http.Response completion() => http.Response(
   200,
 );
 void main() {
+  final paths = Platform.environment['RELOOP_VISION_CHECK_JPEGS'];
+  if (paths != null) {
+    test(
+      'explicit real-photo check: report actual source and classification',
+      () async {
+        final key = Platform.environment['NVIDIA_API_KEY'];
+        for (final path in paths.split(';')) {
+          final watch = Stopwatch()..start();
+          final scan = await scanPhoto(
+            {
+              'mime': 'image/jpeg',
+              'image': base64Encode(File(path).readAsBytesSync()),
+            },
+            key,
+            environment: {},
+          );
+          print(
+            '${File(path).uri.pathSegments.last}: ${scan['source']} ${scan['materialCategory']} ${watch.elapsedMilliseconds}ms',
+          );
+          expect(scan['suggestedRecoveryMethods'], isNotEmpty);
+          expect(scan['description'].length, lessThanOrEqualTo(240));
+        }
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+  }
+  test('hidden RGB values never survive transparent PNG decoding', () {
+    final hidden = img.Image(width: 64, height: 64, numChannels: 4)
+      ..clear(img.ColorRgba8(255, 0, 0, 0));
+    final pixel = decodePhoto(img.encodePng(hidden)).getPixel(0, 0);
+    expect(pixel.g, 255);
+    expect(pixel.a, 255);
+  });
+  test('an explicit minimal abstention is respected', () {
+    expect(
+      parseScan('{"materialCategory":"Unknown"}')['materialCategory'],
+      'Unknown',
+    );
+  });
+  test(
+    'retry a transient server error once but never replay an auth failure',
+    () async {
+      for (final status in [500, 503, 401]) {
+        var hits = 0;
+        final scan = await scanPhoto(
+          photo,
+          'test',
+          environment: {},
+          clientFactory: () => MockClient((req) async {
+            hits++;
+            return hits == 1 ? http.Response('', status) : completion();
+          }),
+        );
+        expect(hits, status == 401 ? 1 : 2);
+        expect(
+          scan['source'],
+          status == 401 ? 'ReLoop classifier' : 'NVIDIA Nemotron',
+        );
+      }
+    },
+  );
+  test(
+    'use vetted actions rather than model-generated handling instructions',
+    () async {
+      final scan = await scanPhoto(
+        photo,
+        'test',
+        environment: {},
+        clientFactory: () => MockClient(
+          (req) async => http.Response(
+            completion().body.replaceAll(
+              'Separate by resin code',
+              'Burn the item',
+            ),
+            200,
+          ),
+        ),
+      );
+      expect(
+        scan['suggestedRecoveryMethods'],
+        contains('Check the resin code'),
+      );
+      expect(scan['description'], startsWith('Suggestion only.'));
+    },
+  );
+  test(
+    'reject weak or split votes and low contrast even when one label leads',
+    () {
+      expect(reliableVotes([45, 20, 20, 15], 100, 30), isFalse);
+      expect(reliableVotes([52, 48], 100, 30), isFalse);
+      expect(reliableVotes([90, 10], 100, 2), isFalse);
+      expect(reliableVotes([65, 35], 100, 30), isTrue);
+    },
+  );
+  test(
+    'an explicit Unknown is not overridden or forwarded to another host',
+    () async {
+      var hits = 0;
+      final scan = await scanPhoto(
+        {...photo, 'allowVisionFallback': true},
+        'test',
+        environment: {
+          'VISION_FALLBACK_URL': 'https://example.org/completions',
+          'VISION_FALLBACK_MODEL': 'other',
+          'VISION_FALLBACK_KEY': 'secondary',
+        },
+        clientFactory: () => MockClient((req) async {
+          hits++;
+          return http.Response(
+            completion().body.replaceAll('Plastic', 'Unknown'),
+            200,
+          );
+        }),
+      );
+      expect(hits, 1);
+      expect(scan['source'], 'NVIDIA Nemotron');
+      expect(scan['materialCategory'], 'Unknown');
+      expect(scan['probableSubtype'], isEmpty);
+      expect(scan['description'], contains('uncertain'));
+    },
+  );
   test(
     'oversized provider response falls back even when JSON is valid',
     () async {

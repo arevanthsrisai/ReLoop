@@ -66,7 +66,22 @@ void main(List<String> args) async {
   await call('pickup', key);
   await call('deliver', key);
   await call('deliver', key, true);
+  final recover = {...key, 'method': 'Recycle'};
+  final recovered = await call('recover', recover);
+  verify(
+    recovered['impact']['recycledKg'] == 100 &&
+        recovered['impact']['coveredKg'] == 100 &&
+        recovered['impact']['rate'] == 100,
+  );
+  await call('recover', recover, true);
+  await call('logout');
+  token = (await call('login', cred))['token'];
   final saved = (await call('snapshot'))['orders'][0];
+  verify(
+    saved['method'] == 'Recycle' &&
+        saved['recoveredAt'] != null &&
+        saved['co2Kg'] > 0,
+  );
   verify(
     saved['status'] == 'Delivered' &&
         saved['kg'] == 100 &&
@@ -102,10 +117,19 @@ void main(List<String> args) async {
   await call('replay', {}, true);
   demo = false;
   verify((await call('snapshot'))['orders'].isEmpty);
+  final city = await call('snapshot', {'cityDemo': true});
+  final again = await call('snapshot', {'cityDemo': true});
+  verify(
+    city['cityDemo'] == true &&
+        city['orders'].isNotEmpty &&
+        city['supplies'].isNotEmpty &&
+        city['supplies'].length == again['supplies'].length &&
+        city['impact']['recoveredKg'] > 0,
+  );
   await call('logout');
   await call('snapshot', {}, true);
   print(
-    'PASS: auth, demo isolation, inventory, partial and full match, transport, concurrent duplicate rejection, private replay, pickup, delivery, 100 kg / INR 520 estimated saving, logout',
+    'PASS: auth, demo isolation, inventory, partial and full match, transport, concurrent duplicate rejection, private replay, pickup, delivery, 100 kg / INR 520 estimated saving, recovery, re-login, Hyderabad idempotence, logout',
   );
   c.close();
 }

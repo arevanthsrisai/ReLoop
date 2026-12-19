@@ -1,14 +1,25 @@
+import 'dart:typed_data';
+
+import 'package:image_picker/image_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reloop_flutter/main.dart';
 import 'package:reloop_flutter/brand.dart';
 
 void main() {
-  testWidgets('Both recycling roles can sign up', (t) async {
+  testWidgets('All marketplace roles can sign up', (t) async {
     await t.pumpWidget(MaterialApp(theme: loopTheme(), home: const Exchange()));
     await t.tap(find.text('Household'));
     await t.pumpAndSettle();
-    for (final role in ['Recycler', 'Collector']) {
+    for (final role in [
+      'Recycler',
+      'Collector',
+      'Commercial',
+      'Aggregator',
+      'Repairer',
+      'Manufacturer',
+      'Municipal',
+    ]) {
       expect(find.text(role), findsOneWidget);
     }
   });
@@ -90,6 +101,16 @@ void main() {
       }
 
       await tap('Create account');
+      await t.scrollUntilVisible(
+        find.text('Make offer'),
+        150,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const PageStorageKey('Supply')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
       await tap('Make offer');
       expect(find.textContaining('₹15/kg'), findsWidgets);
       await t.enterText(find.byType(TextField).last, '66');
@@ -206,6 +227,62 @@ void main() {
     await tapLabel(t, 'Create account');
   }
 
+  testWidgets(
+    'Camera suggestions disclose the provider and allow manual correction',
+    (t) async {
+      ImageSource? source;
+      J? posted;
+      await t.pumpWidget(
+        MaterialApp(
+          theme: loopTheme(),
+          home: Exchange(
+            pickPhoto: (s) async {
+              source = s;
+              return XFile.fromData(
+                Uint8List.fromList([1, 2, 3]),
+                mimeType: 'image/jpeg',
+              );
+            },
+            exchange: (a, p) async {
+              if (a == 'register') return {'token': 'test'};
+              if (a == 'scan') {
+                return {
+                  'materialCategory': 'Glass',
+                  'source': 'ReLoop classifier',
+                  'visibleCondition': 'Clean',
+                };
+              }
+              if (a == 'supply') posted = p;
+              return {
+                'user': {
+                  'id': 1,
+                  'role': 'Commercial',
+                  'name': 'Shop',
+                  'location': 'Hyderabad',
+                },
+                'supplies': [],
+                'demands': [],
+                'trips': [],
+                'orders': [],
+              };
+            },
+          ),
+        ),
+      );
+      for (final label in ['Create account', 'List material', 'Take photo']) {
+        await tapLabel(t, label);
+      }
+      expect(source, ImageSource.camera);
+      expect(find.textContaining('Source: ReLoop classifier'), findsOneWidget);
+      await tapLabel(t, 'Glass');
+      await tapLabel(t, 'Steel');
+      await t.enterText(find.byType(TextField).at(0), '5');
+      await t.enterText(find.byType(TextField).at(1), '10');
+      await tapLabel(t, 'Publish');
+      expect(posted?['material'], 'Steel');
+      expect(posted?['requestId'], isA<String>());
+    },
+  );
   testWidgets('Seller counters and manages recurring supply', (t) async {
     await start(t, {
       'offers': [offer],
@@ -257,6 +334,9 @@ void main() {
       await t.pumpAndSettle();
     }
 
+    expect(find.text('Take photo'), findsOneWidget);
+    await tapLabel(t, 'Mixed');
+    await tapLabel(t, 'Sorted');
     await fill('Quantity (kg)', '6');
     await fill('Asking price (₹/kg)', '12');
     expect(find.textContaining('Estimated value: ₹72'), findsOneWidget);
@@ -266,6 +346,7 @@ void main() {
     await fill('Delivery fee (₹, optional)', '42');
     await tapLabel(t, 'Publish');
     expect(calls.last.$1, 'supply');
+    expect(calls.last.$2['quality'], 'Sorted');
     expect(calls.last.$2['hub'], 'Park');
     expect(calls.last.$2['deliveryCost'], 42);
     expect(calls.last.$2['cadence'], 'Weekly');

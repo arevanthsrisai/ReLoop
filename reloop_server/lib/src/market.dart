@@ -8,6 +8,8 @@ import 'package:postgres/postgres.dart';
 import 'package:http/http.dart' as http;
 
 part 'vision.dart';
+part 'recovery.dart';
+part 'hyderabad.dart';
 
 typedef J = Map<String, dynamic>;
 final pool = Pool.withEndpoints([
@@ -98,7 +100,7 @@ Future<String> exchangeMarket(
     }
     if (p is! J) reject('Invalid request');
     if (action == 'login' || action == 'register') _throttle(p);
-    if (action == 'match' || action == 'snapshot') {
+    if (action == 'match' || action == 'snapshot' && p['cityDemo'] != true) {
       final row = await pool.execute(
         'SELECT data::text FROM loop_state WHERE id=1',
       );
@@ -118,11 +120,34 @@ Future<String> exchangeMarket(
       );
       J state = jsonDecode(row.first.first as String);
       if (state.isEmpty) state = initial();
+      final before = state['next'];
       final out = apply(state, action, p);
+      if (action == 'snapshot' && state['next'] == before) return out;
       await tx.execute(
         Sql.named('UPDATE loop_state SET data=CAST(@data AS jsonb) WHERE id=1'),
         parameters: {'data': jsonEncode(state)},
       );
+      if (action == 'recover' ||
+          action == 'snapshot' ||
+          action == 'login' && before != state['next']) {
+        // A single transaction commits the passport and append-only reporting row.
+        await tx.execute(
+          Sql.named(r'''
+          INSERT INTO public.reloop_recovery(state_id,order_id,scope,material,method,kg,recorded_at)
+          SELECT id,(o->>'id')::bigint,(o->>'scope')::bigint,o->>'material',o->>'method',
+            (o->>'kg')::integer,(o->>'recoveredAt')::timestamptz
+          FROM public.loop_state CROSS JOIN LATERAL jsonb_array_elements(data->'orders') o
+          WHERE id=1 AND o->>'status'='Delivered' AND o->>'recoveredAt' IS NOT NULL
+            AND (o->>'id')::bigint >= CAST(@start AS bigint)
+            AND (o->>'id')::bigint <= CAST(@end AS bigint)
+          ON CONFLICT (state_id,order_id) DO NOTHING
+        '''),
+          parameters: {
+            'start': action == 'recover' ? p['orderId'] : before,
+            'end': action == 'recover' ? p['orderId'] : state['next'] - 1,
+          },
+        );
+      }
       return out;
     });
     return jsonEncode(result);
@@ -148,6 +173,8 @@ J apply(J s, String action, J p) {
       reject('Use a valid email and 8–64 character password');
     J? u = users.where((x) => x['email'] == email).firstOrNull;
     if (action == 'register') {
+      if (p['password'] != pw)
+        reject('Avoid spaces at either end of the password');
       if (u != null) reject('Email already registered');
       if (![
         'Household',
@@ -155,6 +182,11 @@ J apply(J s, String action, J p) {
         'Transporter',
         'Collector',
         'Recycler',
+        'Commercial',
+        'Repairer',
+        'Manufacturer',
+        'Aggregator',
+        'Municipal',
       ].contains(p['role']))
         reject('Choose a role');
       u = {
@@ -169,6 +201,9 @@ J apply(J s, String action, J p) {
     } else if (u == null || !BCrypt.checkpw(pw, u['password'])) {
       reject('Invalid sign-in details');
     }
+    if (s['judging26']?['host'] != null &&
+        (s['judging26']['host'] == u['id'] || u['judgingOnly'] == true))
+      seedHyderabad(s, s['judging26']['host'], -26);
     final r = Random.secure();
     final token = base64Url.encode(List.generate(32, (_) => r.nextInt(256)));
     u['session'] = hash(token);
@@ -184,16 +219,33 @@ J apply(J s, String action, J p) {
   final uid = user['id'];
   final locked = user['judgingOnly'] == true;
   final host = s['judging26']?['host'] == uid;
-  final judging = locked || (host && p['live'] != true && p['demo'] != true);
-  final demo = !judging && p['demo'] == true;
+  final city = !locked && p['cityDemo'] == true;
+  final judging =
+      !city && (locked || (host && p['live'] != true && p['demo'] != true));
+  final demo = city || !judging && p['demo'] == true;
+  if (city && ['seed', 'replay'].contains(action)) reject('Use PET practice');
   if (!demo && action == 'seed' && !judging) reject('Use private practice');
-  final scope = judging
+  final scope = city
+      ? -1000 - (uid as int)
+      : judging
       ? -26
       : demo
       ? uid
       : 0;
-  final canBuy = ['Industry', 'Recycler'].contains(user['role']);
-  final canDrive = ['Transporter', 'Collector'].contains(user['role']);
+  if (city && action == 'snapshot') seedHyderabad(s, uid, scope);
+  final canBuy = [
+    'Industry',
+    'Recycler',
+    'Manufacturer',
+    'Aggregator',
+    'Repairer',
+  ].contains(user['role']);
+  final canDrive = [
+    'Transporter',
+    'Collector',
+    'Aggregator',
+    'Municipal',
+  ].contains(user['role']);
   void require(String role) {
     if (!demo && !(role == 'Industry' ? canBuy : canDrive))
       reject('Requires $role account');
@@ -201,13 +253,33 @@ J apply(J s, String action, J p) {
 
   List rows(String k) =>
       ((s[k] ??= []) as List).where((v) => v['scope'] == scope).toList();
+  final requestKey =
+      const ['supply', 'demand', 'trip'].contains(action) &&
+          p['requestId'] != null
+      ? hash('$uid:$scope:$action:${text(p, 'requestId')}')
+      : null;
   J add(String k, J data) {
+    if (requestKey != null) {
+      final previous = rows(k)
+          .where((v) => v['owner'] == uid && v['requestKey'] == requestKey)
+          .firstOrNull;
+      if (previous != null) return previous;
+    }
+    s[k] ??= [];
     final v = {
       'id': next(),
       'scope': scope,
+      if (requestKey != null) 'requestKey': requestKey,
       'owner': uid,
-      'name': judging && host ? 'Guntur household' : user['name'],
+      'name': judging && host ? 'Demo household' : user['name'],
       'location': user['location'],
+      if (city ||
+          judging &&
+              (data['location'] ?? user['location'])
+                  .toString()
+                  .toLowerCase()
+                  .contains('hyderabad'))
+        'region': 'HYD',
       ...data,
     };
     s[k].add(v);
@@ -230,7 +302,7 @@ J apply(J s, String action, J p) {
     require('Industry');
     final x = getRow('supplies', p['supplyId']);
     final kg = amount(p, 'kg');
-    if (x['owner'] == uid || kg > x['kg'])
+    if ((!city && x['owner'] == uid) || kg > x['kg'])
       reject('Choose available material from another supplier');
     if (rows(
       'offers',
@@ -275,6 +347,8 @@ J apply(J s, String action, J p) {
         'name': o['name'],
         'carrier': o['owner'],
         'offerId': o['id'],
+        'acceptedAt': now.toIso8601String(),
+        'plannedMethod': _route(x),
         'trip': 'Buyer pickup',
         'tripId': -1,
         'material': x['material'],
@@ -292,6 +366,8 @@ J apply(J s, String action, J p) {
             'location': x['location'],
             'kg': o['kg'],
             'price': o['price'],
+            'quality': x['quality'] ?? 'Mixed',
+            'condition': x['visibleCondition'] ?? 'Not assessed',
           },
         ],
       });
@@ -406,7 +482,8 @@ J apply(J s, String action, J p) {
       final copy = J.from(x)
         ..remove('id')
         ..remove('owner')
-        ..remove('scope');
+        ..remove('scope')
+        ..remove('requestKey');
       x.remove('nextDue');
       add('supplies', {
         ...copy,
@@ -435,14 +512,22 @@ J apply(J s, String action, J p) {
     if (description is! String || description.length > 240)
       reject('Use up to 240 characters');
     if (action == 'demand') require('Industry');
+    if (p['localOnly'] != null && p['localOnly'] is! bool)
+      reject('Check local requirement');
     add(action == 'supply' ? 'supplies' : 'demands', {
       'kg': amount(p, 'kg'),
       'material': material(p),
       'price': amount(p, 'price'),
       'location': text(p, 'location'),
       'originalKg': amount(p, 'kg'),
+      if (action == 'demand') ...{
+        'minQuality': _choice(p, 'minQuality', _grades, 'Any'),
+        'recovery': _choice(p, 'recovery', ['Auto', ..._methods], 'Auto'),
+        'localOnly': p['localOnly'] == true,
+      },
       if (action == 'supply') ...{
         ...listingDetails(p),
+        'quality': _choice(p, 'quality', _grades.sublist(1), 'Mixed'),
         'cadence': cadence,
         if (cadence != 'Once') 'nextDue': due(cadence),
         if (p['hub'] != null && p['hub'] != '') 'hub': text(p, 'hub'),
@@ -461,27 +546,61 @@ J apply(J s, String action, J p) {
       'location': text(p, 'location'),
     });
   }
-  if (action == 'match' || action == 'accept') {
-    final d = rows(
+  if (action == 'combine') {
+    require('Industry');
+    final base = getRow('demands', p['demandId']);
+    final reserved = rows('orders').map((o) => o['demandId']).toSet();
+    bool eligible(J x) =>
+        x['owner'] == uid &&
+        x['kg'] > 0 &&
+        x['round'] == null &&
+        !reserved.contains(x['id']) &&
+        _near(x, base) &&
+        const [
+          'material',
+          'price',
+          'region',
+          'minQuality',
+          'recovery',
+          'localOnly',
+        ].every((k) => base[k] == x[k]);
+    if (!eligible(base)) reject('Choose an unbooked demand of your own');
+    final others = rows(
       'demands',
-    ).where((e) => e['id'] == p['demandId'] && e['kg'] > 0).firstOrNull;
-    if (d == null) reject('Demand already filled');
+    ).where((x) => x['id'] != base['id'] && eligible(x)).toList();
+    if (others.isEmpty) reject('No compatible requests');
+    final kg = others.fold<int>(base['kg'], (sum, x) => sum + (x['kg'] as int));
+    if (kg > 1000000) reject('Combined quantity too large');
+    for (final x in others) {
+      x['combinedInto'] = base['id'];
+      x['kg'] = 0;
+    }
+    base['kg'] = kg;
+    base['originalKg'] = kg;
+  }
+  if (action == 'match' || action == 'accept') {
+    final d = getRow('demands', p['demandId']);
+    if (d['kg'] <= 0) reject('Demand already filled');
     final candidates =
         rows('supplies')
             .where(
               (x) =>
                   x['round'] == d['round'] &&
+                  x['region'] == d['region'] &&
+                  _grade(x) >= _grades.indexOf(d['minQuality'] ?? 'Any') &&
+                  (d['localOnly'] != true || _near(x, d)) &&
                   x['material'] == d['material'] &&
                   x['kg'] > 0 &&
                   x['price'] <= d['price'] &&
                   (demo || x['owner'] != d['owner']),
             )
             .toList()
-          ..sort(
-            (a, b) => a['price'] != b['price']
-                ? a['price'].compareTo(b['price'])
-                : b['kg'].compareTo(a['kg']),
-          );
+          ..sort((a, b) {
+            final cmp = _priority(a, d).compareTo(_priority(b, d));
+            if (cmp != 0) return cmp;
+            final size = b['kg'].compareTo(a['kg']) as int;
+            return size != 0 ? size : a['id'].compareTo(b['id']);
+          });
     int left = d['kg'];
     final parts = <J>[];
     for (final x in candidates) {
@@ -493,17 +612,23 @@ J apply(J s, String action, J p) {
         'id': x['id'],
         'owner': x['owner'],
         'price': x['price'],
+        'quality': x['quality'] ?? 'Mixed',
+        'condition': x['visibleCondition'] ?? 'Not assessed',
+        'reason':
+            "${_near(x, d) ? 'Same city' : 'Cross-city'} · ${x['quality'] ?? 'Mixed'} · ${_plan(d, x)} · ₹${d['price'] - x['price']}/kg below cap",
         if (x['hub'] != null) 'hub': x['hub'],
         'location': x['location'],
       });
       left -= kg;
     }
+    final weight = (d['kg'] as int) - left;
     final routes =
         rows('trips')
             .where(
               (t) =>
                   t['round'] == d['round'] &&
-                  t['capacity'] >= d['kg'] &&
+                  t['capacity'] >= weight &&
+                  t['region'] == d['region'] &&
                   t['location'].toLowerCase() == d['location'].toLowerCase(),
             )
             .toList()
@@ -522,7 +647,7 @@ J apply(J s, String action, J p) {
             .length *
         180;
     final options = <J>[for (final t in routes) J.from(t)];
-    final weight = d['kg'] as int;
+
     void direct(int id, String name, int owner, int cost) => options.add({
       'id': id,
       'name': name,
@@ -551,6 +676,11 @@ J apply(J s, String action, J p) {
       (v, x) => v + (x['kg'] as int) * (x['price'] as int),
     );
     final budget = weight * (d['price'] as int);
+    final plan = parts.isEmpty
+        ? 'No eligible lots'
+        : _plan(d, candidates.first);
+    final estimate = _avoided(d['material'], plan, weight);
+    if (weight == 0) options.clear();
     final completed = <int, int>{}, assigned = <int, int>{};
     for (final o in rows('orders')) {
       final carrier = o['carrier'] as int;
@@ -562,7 +692,7 @@ J apply(J s, String action, J p) {
       final cost = t['cost'] as int;
       final owner = t['owner'];
       final economic = (1 - (landedBase + cost) / budget).clamp(0, 1);
-      final recovery = (weight - left) / weight;
+      final recovery = weight / d['kg'];
       final logistics =
           0.6 * solo / max(1, solo + cost) +
           0.4 * (t['id'] < 0 ? 0.5 : 10 / (10 + t['km']));
@@ -572,12 +702,24 @@ J apply(J s, String action, J p) {
           (35 * economic + 30 * recovery + 20 * logistics + 15 * reliability)
               .round();
       t['landedCost'] = landedBase + cost;
+      t['budgetDelta'] = budget - landedBase - cost;
     }
     if (action == 'match')
-      return {'parts': parts, 'options': options, 'left': left, 'solo': solo};
+      return {
+        'parts': parts,
+        'options': options,
+        'left': left,
+        'solo': solo,
+        'bookableKg': weight,
+        'explanation':
+            "$plan · $weight of ${d['kg']} kg. Ranked by recovery fit, grade, city and price. ${estimate == null ? 'Carbon estimate unavailable.' : 'Potential $estimate kg CO₂e avoided vs landfill (US EPA proxy).'}",
+      };
     require('Industry');
-    if (d['owner'] != uid || left != 0)
-      reject('Only the buyer can accept a complete match');
+    if (d['owner'] != uid || weight == 0)
+      reject('Only the buyer can book available stock');
+    if ((left > 0 || p.containsKey('expectedKg')) && p['expectedKg'] != d['kg'])
+      reject('Review the remaining demand');
+    if (left > 0 && d['round'] != null) reject('Practice needs all five lots');
     final trip = options
         .where((t) => t['id'] == p['tripId'] && p['tripId'] is int)
         .firstOrNull;
@@ -600,7 +742,10 @@ J apply(J s, String action, J p) {
       'demandId': d['id'],
       'tripId': trip['id'],
       'material': d['material'],
-      'kg': d['kg'],
+      'kg': weight,
+      'plannedMethod': plan,
+      'acceptedAt': now.toIso8601String(),
+      'budgetDelta': budget - landedBase - trip['cost'],
       'parts': parts,
       'carrier': trip['owner'],
       'trip': trip['name'],
@@ -611,7 +756,7 @@ J apply(J s, String action, J p) {
       'updated': now.toIso8601String(),
       'location': d['location'],
     });
-    d['kg'] = 0;
+    d['kg'] = left;
     if (demo && d['round'] != null) {
       for (final t in rows('trips')) {
         if (t['round'] == d['round']) t['capacity'] = 0;
@@ -619,8 +764,7 @@ J apply(J s, String action, J p) {
     }
   }
   if (action == 'pickup' || action == 'deliver') {
-    final o = rows('orders').where((x) => x['id'] == p['orderId']).firstOrNull;
-    if (o == null) reject('Order not found');
+    final o = getRow('orders', p['orderId']);
     final pickup = action == 'pickup';
     if (o[pickup ? 'carrier' : 'owner'] != uid ||
         o['status'] != (pickup ? 'Accepted' : 'Collected'))
@@ -629,7 +773,23 @@ J apply(J s, String action, J p) {
     o['updated'] = now.toIso8601String();
     o[pickup ? 'collectedAt' : 'deliveredAt'] = o['updated'];
   }
+  if (action == 'recover') {
+    final o = getRow('orders', p['orderId']);
+    if (o['owner'] != uid ||
+        o['status'] != 'Delivered' ||
+        o['method'] != null ||
+        o['recoveredAt'] != null)
+      reject(
+        'Only the receiving buyer can record recovery once after delivery',
+      );
+    final method = text(p, 'method');
+    if (!_methods.contains(method)) reject('Choose a recovery method');
+    o['method'] = method;
+    o['recoveredAt'] = now.toIso8601String();
+  }
   if (![
+    'combine',
+    'recover',
     'edit',
     'close',
     'renew',
@@ -651,9 +811,9 @@ J apply(J s, String action, J p) {
     reject('Unknown action');
   return {
     'user': profile(user),
-    'communityKg': rows('orders')
-        .where((x) => x['status'] == 'Delivered')
-        .fold<int>(0, (v, x) => v + (x['kg'] as int)),
+    ..._metrics(rows('orders'), uid),
+    'cityDemo': city,
+    'notifications': _notices(rows('orders'), rows('offers'), uid),
     'judging': judging,
     'locked': locked,
     'host': host,
@@ -679,6 +839,7 @@ J apply(J s, String action, J p) {
               x['carrier'] == uid ||
               x['parts'].any((v) => v['owner'] == uid),
         )
+        .map((x) => _passport(x))
         .toList(),
   };
 }

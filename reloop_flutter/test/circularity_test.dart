@@ -1,0 +1,332 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:reloop_flutter/main.dart';
+import 'package:reloop_flutter/brand.dart';
+
+import 'exchange_test.dart' show tapLabel;
+
+const part = <String, dynamic>{
+  'id': 4,
+  'owner': 1,
+  'name': 'School',
+  'kg': 6,
+  'price': 10,
+  'location': 'Hyderabad',
+  'quality': 'Sorted',
+  'condition': 'Clean',
+  'reason': 'Same city',
+};
+const demand = <String, dynamic>{
+  'owner': 1,
+  'name': 'Factory',
+  'id': 9,
+  'location': 'Hyderabad',
+  'material': 'PET',
+  'kg': 10,
+  'price': 20,
+  'minQuality': 'Sorted',
+  'recovery': 'Recycle',
+  'localOnly': true,
+};
+const preview = <String, dynamic>{
+  'parts': [part],
+  'left': 4,
+  'solo': 180,
+  'bookableKg': 6,
+  'explanation': 'Ranked by recovery fit',
+  'options': [
+    {
+      'id': -1,
+      'cost': 180,
+      'name': 'Buyer pickup',
+      'landedCost': 240,
+      'budgetDelta': -120,
+    },
+  ],
+};
+final order = <String, dynamic>{
+  ...demand,
+  'id': 7,
+  'kg': 6,
+  'carrier': 1,
+  'trip': 'Van',
+  'parts': [part],
+  'solo': 180,
+  'cost': 50,
+  'status': 'Delivered',
+  'acceptedAt': '2026-05-01T12:00:00Z',
+  'collectedAt': '2026-05-02T12:00:00Z',
+  'deliveredAt': '2026-05-03T12:00:00Z',
+  'plannedMethod': 'Recycle',
+  'value': 60,
+};
+const impact = <String, dynamic>{
+  'recoveredKg': 6,
+  'reusedKg': 0,
+  'repairedKg': 0,
+  'recycledKg': 6,
+  'remanufacturedKg': 0,
+  'co2Kg': 7.01,
+  'coveredKg': 6,
+  'value': 60,
+  'participants': 2,
+  'rate': 100,
+  'freight': 50,
+  'baseline': 180,
+};
+J snapshot(String role) => {
+  'user': {
+    'role': role,
+    'name': 'Participant',
+    'id': 1,
+    'location': 'Hyderabad',
+  },
+  'demands': [demand],
+  'supplies': [],
+  'trips': [],
+  'orders': [],
+  'notifications': ['Check delivery'],
+  'earnings': 50,
+  'proceeds': 60,
+};
+Future<void> launch(
+  WidgetTester t,
+  double width,
+  Future<J> Function(String, J) handler,
+) async {
+  t.view.devicePixelRatio = 1;
+  t.view.physicalSize = Size(width, 820);
+  addTearDown(t.view.resetPhysicalSize);
+  addTearDown(t.view.resetDevicePixelRatio);
+  await t.pumpWidget(
+    MaterialApp(
+      theme: loopTheme(),
+      home: Exchange(exchange: handler),
+    ),
+  );
+}
+
+void main() {
+  for (final width in [320.0, 360.0, 768.0, 1280.0, 1920.0]) {
+    testWidgets('Private city partial booking and passport at $width', (
+      t,
+    ) async {
+      final calls = <(String, J)>[];
+      await launch(t, width, (a, d) async {
+        calls.add((a, d));
+        if (a == 'register') return {'token': 'test'};
+        if (a == 'match') return preview;
+        final city = d['cityDemo'] == true;
+        return {
+          ...snapshot('Commercial'),
+          'host': true,
+          'judging': !city,
+          'cityDemo': city,
+          if (a == 'accept') 'orders': [order],
+          if (a == 'recover') ...{
+            'orders': [
+              {
+                ...order,
+                'method': 'Recycle',
+                'recoveredAt': '2026-05-04T12:00:00Z',
+                'co2Kg': 7.01,
+              },
+            ],
+            'impact': impact,
+            'communityKg': 6,
+          },
+        };
+      });
+      Future<void> tap(String label) => tapLabel(t, label);
+      await tap('Create account');
+      await tap('Hyderabad demo');
+      expect(calls.last.$1, 'snapshot');
+      expect(calls.last.$2, {
+        'cityDemo': true,
+        'demo': false,
+        'live': false,
+        'token': 'test',
+      });
+      expect(find.text('PET demo'), findsNothing);
+      expect(find.text('Live'), findsNothing);
+      await tap('Notifications (1)');
+      expect(find.text('Check delivery'), findsOneWidget);
+      await tap('Demand');
+      await tap('Match suppliers');
+      expect(find.text('Ranked by recovery fit'), findsOneWidget);
+      expect(find.textContaining('Same city'), findsOneWidget);
+      expect(find.textContaining('4 kg will remain open'), findsOneWidget);
+      expect(find.text('₹120 over budget'), findsOneWidget);
+      await t.enterText(find.byType(TextField).last, '50');
+      await t.pumpAndSettle();
+      expect(find.text('Landed cost: ₹110'), findsOneWidget);
+      expect(find.text('₹10 under budget'), findsOneWidget);
+      await tap('Book pickup');
+      expect(calls.last.$1, 'accept');
+      expect(calls.last.$2['expectedKg'], 10);
+      expect(calls.last.$2['parts'], [part]);
+      await tap('Orders');
+      await tap('View passport');
+      expect(find.textContaining('local time'), findsNWidgets(3));
+      await tap('Close');
+      await tap('Record recovery');
+      await tap('Confirm recovery');
+      expect(calls.last.$1, 'recover');
+      expect(calls.last.$2['method'], 'Recycle');
+      expect(calls.last.$2['orderId'], 7);
+      expect(find.text('#7 · Delivered'), findsOneWidget);
+      expect(find.text('Record recovery'), findsNothing);
+      await tap('Impact');
+      expect(find.text('6 kg recovered'), findsOneWidget);
+      final scroll = find
+          .descendant(
+            of: find.byKey(const PageStorageKey('Impact')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await t.scrollUntilVisible(
+        find.text('7.01 kg CO₂e avoided'),
+        250,
+        scrollable: scroll,
+      );
+      expect(find.textContaining('US EPA WARM v16'), findsWidgets);
+      await t.scrollUntilVisible(
+        find.text('Material passport #7'),
+        350,
+        scrollable: scroll,
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Recovered · Recycle'), findsOneWidget);
+      expect(calls.skip(2).every((c) => c.$2['cityDemo'] == true), isTrue);
+      await tap('Exit demo');
+      expect(calls.last.$2['cityDemo'], false);
+      expect(find.text('Live'), findsOneWidget);
+    });
+  }
+  testWidgets('Sign-in loading and aggregator demand criteria', (t) async {
+    final login = Completer<J>();
+    J? post;
+    await launch(t, 360, (a, d) async {
+      if (a == 'login') return login.future;
+      if (a == 'demand') post = d;
+      return snapshot('Aggregator');
+    });
+    Future<void> tap(String label) => tapLabel(t, label);
+    await tap('Already registered? Sign in');
+    await t.tap(find.text('Sign in'));
+    await t.pump();
+    expect(find.text('Signing in…'), findsOneWidget);
+    login.complete({'token': 'test'});
+    await t.pumpAndSettle();
+    expect(find.textContaining('₹50 gross freight'), findsOneWidget);
+    await tap('Trips');
+    expect(find.text('Offer transport'), findsOneWidget);
+    await tap('Demand');
+    await tap('Request material');
+    await tap('Any');
+    await tap('Ready');
+    await tap('Auto');
+    await tap('Reuse');
+    await tap('Local suppliers only');
+    await t.enterText(find.byType(TextField).at(0), '6');
+    await t.enterText(find.byType(TextField).at(1), '20');
+    await tap('Publish');
+    expect(post?['requestId'], matches(RegExp(r'^\d+$')));
+    expect(post?['minQuality'], 'Ready');
+    expect(post?['recovery'], 'Reuse');
+    expect(post?['localOnly'], true);
+  });
+  testWidgets(
+    'Trip retries keep the same request ID; a new submission gets a new ID',
+    (t) async {
+      final ids = <String>[];
+      await launch(t, 768, (a, d) async {
+        if (a == 'register') return {'token': 'test'};
+        if (a == 'trip') {
+          ids.add(d['requestId']);
+          if (ids.length == 1) throw Exception('Interrupted');
+        }
+        return snapshot('Municipal');
+      });
+      await tapLabel(t, 'Create account');
+      for (var n = 0; n < 2; n++) {
+        await tapLabel(t, 'New trip');
+        for (final i in [0, 1, 3]) {
+          await t.enterText(find.byType(TextField).at(i), '50');
+        }
+        await t.tap(find.text('Publish'));
+        if (n == 0) {
+          await t.pump();
+          await t.pump(const Duration(milliseconds: 500));
+          await t.tap(find.text('Retry post'));
+        }
+        await t.pumpAndSettle();
+      }
+      expect(ids.length, 3);
+      expect(ids.first, ids[1]);
+      expect(ids.last, isNot(ids.first));
+    },
+  );
+  testWidgets(
+    'Only compatible unreserved requests combine after confirmation',
+    (t) async {
+      final merged = <int>[];
+      await launch(t, 768, (a, d) async {
+        if (a == 'register') return {'token': 'test'};
+        if (a == 'combine') merged.add(d['demandId']);
+        return {
+          ...snapshot('Repairer'),
+          'orders': [
+            {...order, 'demandId': 11},
+          ],
+          'demands': [
+            {...demand, 'id': 11},
+            {...demand, 'id': 12, 'minQuality': 'Ready'},
+            {...demand, 'id': 13, 'owner': 2},
+            {...demand, 'id': 14, 'round': 1},
+            demand,
+            {...demand, 'id': 10, 'kg': 5},
+          ],
+        };
+      });
+      await tapLabel(t, 'Create account');
+      await tapLabel(t, 'Demand');
+      await t.tap(find.text('Combine requests').first);
+      await t.pumpAndSettle();
+      expect(find.textContaining('15 kg'), findsOneWidget);
+      expect(merged, isEmpty);
+      await tapLabel(t, 'Cancel');
+      expect(merged, isEmpty);
+      await t.tap(find.text('Combine requests').first);
+      await t.pumpAndSettle();
+      await tapLabel(t, 'Confirm merge');
+      expect(merged, [10]);
+    },
+  );
+  testWidgets('PET practice needs full stock; carrier cannot record recovery', (
+    t,
+  ) async {
+    await launch(t, 360, (a, d) async {
+      if (a == 'register') return {'token': 'test'};
+      if (a == 'match') return preview;
+      return {
+        ...snapshot('Municipal'),
+        'demands': [
+          {...demand, 'round': 42},
+        ],
+        'orders': [
+          {...order, 'owner': 2},
+        ],
+      };
+    });
+    await tapLabel(t, 'Create account');
+    await tapLabel(t, 'Orders');
+    expect(find.text('Record recovery'), findsNothing);
+    await tapLabel(t, 'PET demo');
+    await tapLabel(t, 'Demand');
+    await tapLabel(t, 'Match suppliers');
+    expect(find.text('Book pickup'), findsNothing);
+  });
+}

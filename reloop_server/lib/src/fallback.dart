@@ -99,7 +99,17 @@ img.Image decodePhoto(Uint8List bytes, {String? mime}) {
       throw const FormatException();
     final image = decoder.decodeFrame(0);
     if (image == null) throw const FormatException();
-    return img.bakeOrientation(image);
+    final oriented = img.bakeOrientation(image);
+    // Composite before resizing: hidden RGB must not influence inference.
+    if (oriented.hasAlpha) {
+      final opaque = img.Image(width: oriented.width, height: oriented.height)
+        ..clear(img.ColorRgb8(255, 255, 255));
+      return img.compositeImage(
+        opaque,
+        oriented.convert(format: img.Format.uint8, numChannels: 4),
+      );
+    }
+    return oriented.convert(format: img.Format.uint8, numChannels: 3);
   } catch (_) {
     throw const FormatException(
       'Choose a valid single JPEG, PNG or WebP photo under 2 megapixels.',
@@ -129,6 +139,48 @@ String visionJpeg(img.Image photo) {
 Map<String, dynamic> classify(Uint8List bytes) =>
     classifyPhoto(decodePhoto(bytes));
 
+Map<String, dynamic> uncertainScan(String source) => {
+  'source': source,
+  'materialCategory': 'Unknown',
+  'listingTitle': 'Material for sorting',
+  'probableSubtype': '',
+  'visibleCondition': '',
+  'suggestedRecoveryMethods': recoveryTips('Unknown'),
+  'description':
+      'Material uncertain. Confirm manually or retake a well-lit photo of one item and its markings.',
+};
+
+// Abstention heuristic, not a calibrated probability of correctness.
+bool reliableVotes(List<int> scores, int total, double contrast) {
+  final ranked = scores.toList()..sort();
+  return contrast >= 4 &&
+      ranked.last >= total * .50 &&
+      ranked.last - ranked[ranked.length - 2] >= total * .15;
+}
+
+List<String> recoveryTips(String category) => switch (category) {
+  'PET' ||
+  'HDPE' ||
+  'Plastic' => ['Check the resin code', 'Separate plastics by confirmed type'],
+  'Cardboard' => ['Keep boxes dry', 'Flatten empty boxes'],
+  'Glass' => [
+    'Keep broken glass separate',
+    'Check which glass types the recycler accepts',
+  ],
+  'Paper' => ['Keep paper dry', 'Separate coated or soiled sheets'],
+  'Metal' || 'Aluminium' || 'Steel' => [
+    'Check the metal marking',
+    'Keep batteries and pressurised cans separate',
+  ],
+  'Textiles' => ['Separate dry, reusable fabrics from scraps'],
+  'Wood' => ['Keep treated wood separate from untreated offcuts'],
+  'Reusable' => ['Check condition and suitability for reuse'],
+  _ => [
+    'Check for a material marking',
+    'Ask a recycler before mixing with sorted items',
+  ],
+};
+
 Map<String, dynamic> classifyPhoto(img.Image image) {
   final f = features(image);
   final scores = List.filled(labels.length, 0);
@@ -148,28 +200,18 @@ Map<String, dynamic> classifyPhoto(img.Image image) {
   }
   final best = scores.reduce(max);
   final label = labels[scores.indexOf(best)];
-  final uncertain = best < forest.length * 350 || label == 'Trash' || f[36] < 4;
-  final category = uncertain ? 'Unknown' : label;
-  const tips = {
-    'Cardboard': 'Flatten dry boxes',
-    'Glass': 'Separate glass by colour',
-    'Plastic': 'Check the resin code',
-    'Metal': 'Separate ferrous and nonferrous items',
-    'Paper': 'Keep dry paper separate',
-  };
+  if (label == 'Trash' ||
+      !reliableVotes(scores, scores.reduce((a, b) => a + b), f[36])) {
+    return uncertainScan('ReLoop classifier');
+  }
   return {
     'source': 'ReLoop classifier',
-    'materialCategory': category,
-    'listingTitle': uncertain
-        ? 'Material for sorting'
-        : '$category for recovery',
+    'materialCategory': label,
+    'listingTitle': 'Possible $label for recovery',
     'probableSubtype': '',
     'visibleCondition': '',
-    'suggestedRecoveryMethods': [
-      tips[category] ?? 'Confirm material with a recycler',
-    ],
-    'description': uncertain
-        ? 'Material uncertain. Please identify manually.'
-        : 'Possible ${category.toLowerCase()} batch. Confirm grade and condition before pickup.',
+    'suggestedRecoveryMethods': recoveryTips(label),
+    'description':
+        'Possible ${label.toLowerCase()}. Confirm material and condition before listing.',
   };
 }
