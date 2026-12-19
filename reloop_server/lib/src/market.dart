@@ -156,7 +156,26 @@ J apply(J s, String action, J p) {
     return {};
   }
   if (action == 'seed' && demo && rows('demands').isEmpty) {
-    final fixture = jsonDecode(File('demo/pet.json').readAsStringSync());
+    // Cloud runtime omits non-web assets; compile the demo fixture into the server.
+    const fixture = <String, dynamic>{
+      "label": "DEMO • Amaravati PET collection",
+      "material": "PET",
+      "demandKg": 100,
+      "pricePerKgINR": 32,
+      "suppliers": [
+        {"name": "Riverbank Homes", "kg": 10},
+        {"name": "Campus canteen", "kg": 20},
+        {"name": "Market cooperative", "kg": 15},
+        {"name": "Greenway apartments", "kg": 30},
+        {"name": "Sports centre", "kg": 25},
+      ],
+      "estimatedINR": {
+        "individualPickupEach": 180,
+        "pooledVan": 380,
+        "dedicatedVan": 550,
+      },
+      "note": "Illustrative prices and transport costs, not measured results.",
+    };
     for (final item in fixture['suppliers']) {
       add('supplies', {'material': 'PET', 'price': 24, ...item});
     }
