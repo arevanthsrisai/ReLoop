@@ -96,6 +96,7 @@ extension _Circularity on _ExchangeState {
       if (!mine(d) ||
           d['kg'] <= 0 ||
           d['round'] != null ||
+          d['collectionId'] != null ||
           reserved.contains(d['id'])) {
         continue;
       }
@@ -184,11 +185,11 @@ extension _Circularity on _ExchangeState {
           lots > 0 ||
           (state['proceeds'] ?? 0) > 0 ||
           simulation)
-        "$lots active lots · ₹${state['proceeds'] ?? 0} gross sales${(state['handling'] ?? 0) > 0 ? ' · ₹${state['netProceeds']} estimated after handling' : ''}",
+        "$lots active lots · ₹${state['proceeds'] ?? 0} estimated gross sales${(state['handling'] ?? 0) > 0 ? ' · ₹${state['netProceeds']} estimated after handling' : ''}",
       if (buyer || simulation)
         '${(state['demands'] as List).where((d) => mine(d)).length} open requests · $recovery awaiting recovery',
       if (carrier || simulation || pickups > 0 || (state['earnings'] ?? 0) > 0)
-        '$pickups pickups due · ₹${state['earnings'] ?? 0} gross freight',
+        "$pickups ${pickups == 1 ? 'pickup' : 'pickups'} due · ₹${state['earnings'] ?? 0} estimated gross freight",
       if (pending > 0) '$pending open offers',
     ];
     return Column(
@@ -217,17 +218,35 @@ extension _Circularity on _ExchangeState {
                 style: const TextStyle(color: mint),
               ),
               const Divider(color: Color(0x44ffffff), height: 22),
-              Text(
-                summary.join('\n'),
-                style: const TextStyle(
-                  color: Colors.white,
-                  height: 1.5,
-                  fontWeight: FontWeight.w600,
-                ),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                children: [
+                  for (final line in summary)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0x18ffffff),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        line,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w600,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                ],
               ),
+              const SizedBox(height: 8),
               if (cityDemo)
                 const Text(
-                  'Open Demand to match a request. Follow the order through pickup, delivery and recovery.',
+                  'Practice estimates only. You play every role.',
                   style: TextStyle(color: mint),
                 ),
               if (!simulation && (buyer || carrier))
@@ -263,6 +282,7 @@ extension _Circularity on _ExchangeState {
         ),
         if (notifications.isNotEmpty || (unread ?? 0) > 0)
           ExpansionTile(
+            key: const PageStorageKey('inbox'),
             leading: const Icon(Icons.notifications_none),
             title: Text('Notifications (${unread ?? notifications.length})'),
             subtitle: unread == null
@@ -350,6 +370,23 @@ extension _Circularity on _ExchangeState {
     button: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (['Accepted', 'Collected', 'Delivered'].contains(o['status']))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: LinearProgressIndicator(
+              minHeight: 6,
+              borderRadius: BorderRadius.circular(4),
+              backgroundColor: const Color(0xffe5f1e1),
+              value: o['method'] != null
+                  ? 1
+                  : o['status'] == 'Delivered'
+                  ? 0.75
+                  : o['status'] == 'Collected'
+                  ? 0.5
+                  : 0.25,
+              semanticsLabel: 'Order progress: ${o['method'] ?? o['status']}',
+            ),
+          ),
         if ((o['rejectedKg'] ?? 0) > 0) Text('${o['rejectedKg']} kg rejected'),
         if (o['expiresAt'] != null &&
             ['Accepted', 'Failed'].contains(o['status']))
@@ -520,7 +557,7 @@ extension _Circularity on _ExchangeState {
   List<Widget> impactCards(J i) => responsiveRows([
     tile(
       "${i['recoveredKg']} kg recovered",
-      "${i['rate']}% of marketplace deliveries · ${i['participants']} participants\n₹${i['value']} material value",
+      "${i['rate']}% of marketplace deliveries · ${i['participants']} participating accounts\n₹${i['value']} material value",
       icon: Icons.loop,
     ),
     tile(

@@ -32,6 +32,53 @@ void main() {
     }
     s['supplies'].add({'id': 190, 'scope': -26, 'material': 'PET', 'kg': 10});
   });
+  test(
+    'private collection can repeat after recovery without touching shared stock',
+    () {
+      J city(String action, [J p = const {}]) =>
+          apply(s, action, {'token': 'host', 'cityDemo': true, ...p});
+      city('snapshot');
+      final original = jsonEncode(s['supplies'].first);
+      expect(
+        () => apply(s, 'startCollection', {'token': 'host'}),
+        throwsFormatException,
+      );
+      final start = city('startCollection');
+      final hub = start['hubs'].single;
+      expect(hub['kg'], 15);
+      expect(hub['viable'], false);
+      expect(() => city('startCollection'), throwsFormatException);
+      final d = start['demands'].last;
+      final ref = {'demandId': d['id']};
+      final lot = city('supply', {
+        'material': 'PET',
+        'kg': 5,
+        'price': 24,
+        'location': 'Hyderabad',
+      })['supplies'].last;
+      expect(city('match', ref)['bookableKg'], 0);
+      city('joinHub', {'id': lot['id'], 'hubId': hub['id']});
+      final quote = city('match', ref);
+      expect(quote['bookableKg'], 20);
+      expect(quote['parts'].length, 3);
+      expect(quote['options'].first['landedCost'], 600);
+      expect(quote['solo'], 180);
+      final book = city('accept', {
+        ...ref,
+        'tripId': quote['options'].first['id'],
+        'parts': quote['parts'],
+      });
+      final order = {'orderId': book['orders'].last['id']};
+      city('pickup', order);
+      city('deliver', order);
+      expect(() => city('startCollection'), throwsFormatException);
+      final before = start['impact']['recoveredKg'];
+      final result = city('recover', {...order, 'method': 'Recycle'});
+      expect(result['impact']['recoveredKg'], before + 20);
+      expect(city('startCollection')['hubs'].last['kg'], 15);
+      expect(jsonEncode(s['supplies'].first), original);
+    },
+  );
   test('seeding is additive and persists per scope through JSON reload', () {
     final users = jsonEncode(s['users']), old = jsonEncode(s['supplies'].first);
     for (final scope in [-26, -1112]) {

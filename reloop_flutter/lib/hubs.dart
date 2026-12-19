@@ -127,6 +127,105 @@ extension _Hubs on _ExchangeState {
     }
   }
 
+  Widget collectionGuide() {
+    final hub = batches.where((h) => h['guided'] == true).lastOrNull;
+    final demand = (state['demands'] as List)
+        .cast<J>()
+        .where((d) => hub != null && d['collectionId'] == hub['id'])
+        .firstOrNull;
+    final order = (state['orders'] as List)
+        .cast<J>()
+        .where(
+          (o) =>
+              hub != null &&
+              (o['parts'] as List).any((p) => p['hubId'] == hub['id']),
+        )
+        .lastOrNull;
+    final choices = (state['supplies'] as List)
+        .cast<J>()
+        .where(
+          (x) =>
+              mine(x) &&
+              x['material'] == 'PET' &&
+              x['kg'] == 5 &&
+              x['price'] <= 32 &&
+              x['hubId'] == null &&
+              x['region'] == 'HYD',
+        )
+        .toList();
+    String
+    heading = 'Try a neighbourhood collection',
+    detail =
+        'Two neighbours have 15 kg of PET. Add the last 5 kg, compare pickup costs and follow the batch to recovery.',
+    label = 'Start 20 kg collection';
+    VoidCallback? action = () => update('startCollection');
+    if (hub != null) {
+      if (demand != null &&
+          DateTime.parse(hub['scheduledAt']).isAfter(DateTime.now())) {
+        if (hub['kg'] == 20) {
+          heading = '20 of 20 kg · ready to book';
+          detail = 'Compare the van with buyer pickup. The buyer pays freight; handling is shared by weight.';
+          label = 'Compare pickup options';
+          action = () => match(demand);
+        } else {
+          heading = '15 of 20 kg · add your share';
+          detail = 'Use a photo or enter PET manually. Confirm the label, then publish 5 kg at ₹24/kg. These are practice values.';
+          label = 'List 5 kg of PET';
+          action = () => create('supply', guided: true);
+          if (choices.isNotEmpty) {
+            detail = 'Add your listing to the courtyard. Your share of the ₹20 handling cost is ₹5.';
+            label = 'Join courtyard';
+            action = () => changeHub(hub, choices);
+          }
+        }
+      } else if (order != null &&
+          order['recoveredAt'] == null &&
+          !['Rejected', 'Cancelled'].contains(order['status'])) {
+        heading = 'Order #${order['id']} · ${order['status']}';
+        detail = switch (order['status']) {
+          'Accepted' => 'Open Orders and confirm pickup as the carrier.',
+          'Collected' => 'Open Orders and confirm delivery as the buyer.',
+          'Delivered' =>
+            'Open Orders and record how the material was recovered.',
+          'Failed' => 'Open Orders to reschedule or cancel pickup.',
+          _ => 'This order is paused for review.',
+        };
+        action = null;
+      } else {
+        heading = 'Collection closed';
+        detail = 'See Impact for recorded outcomes. Repeat with fresh lots and keep the previous passport.';
+        label = 'Start another collection';
+      }
+    }
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xffe5f4dd),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            heading,
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: forest,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(detail),
+          if (action != null) ...[
+            const SizedBox(height: 12),
+            FilledButton(onPressed: action, child: Text(label)),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget hubPanel() => ExpansionTile(
     key: const PageStorageKey('collectionHubs'),
     leading: const Icon(Icons.warehouse_outlined),
@@ -171,7 +270,8 @@ extension _Hubs on _ExchangeState {
               x['hubId'] == null &&
               x['material'] == h['material'] &&
               x['region'] == h['region'] &&
-              x['kg'] <= available,
+              x['kg'] <= available &&
+              (h['guided'] != true || x['kg'] == 5 && x['price'] <= 32),
         )
         .toList();
     final past =
@@ -202,7 +302,7 @@ extension _Hubs on _ExchangeState {
             borderRadius: BorderRadius.circular(4),
           ),
           const SizedBox(height: 10),
-          for (final x in joined) ...[
+          for (final x in joined.where((x) => x['guided'] != true)) ...[
             Text(
               'Lot #${x['id']} · ${x['kg']} kg · estimated handling ${handling(h, x)}',
             ),

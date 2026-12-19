@@ -316,6 +316,75 @@ J apply(J s, String action, J p) {
   expireOrders(s, scope, now);
   J hubStats(J hub) =>
       _hubView(hub, rows('supplies'), rows('demands'), rows('orders'), now);
+  if (action == 'startCollection') {
+    if (!city) reject('Use private Hyderabad practice');
+    final last = rows(
+      'demands',
+    ).where((d) => d['collectionId'] != null).lastOrNull;
+    if (last != null) {
+      final previous = rows(
+        'orders',
+      ).where((o) => o['demandId'] == last['id']).lastOrNull;
+      final open =
+          last['kg'] > 0 && DateTime.parse(last['deadline']).isAfter(now);
+      if (open ||
+          previous != null &&
+              previous['recoveredAt'] == null &&
+              !['Rejected', 'Cancelled'].contains(previous['status']))
+        reject('Finish the current collection first');
+    }
+    final end = now.add(const Duration(days: 7)).toIso8601String();
+    const common = {'demo': true, 'location': 'Hyderabad', 'material': 'PET'};
+    final batch = add('hubs', {
+      ...common,
+      'name': 'Kukatpally courtyard',
+      'target': 20,
+      'capacity': 20,
+      'handlingCost': 20,
+      'scheduledAt': end,
+      'guided': true,
+    });
+    final group = batch['id'];
+    for (final (source, weight) in [
+      ('Apartment block A', 6),
+      ('Market stalls', 9),
+    ]) {
+      add('supplies', {
+        ...common,
+        'name': 'DEMO • $source',
+        'kg': weight,
+        'originalKg': weight,
+        'price': 24,
+        'hub': batch['name'],
+        'hubId': group,
+        'guided': true,
+        'quality': 'Sorted',
+        'image': 'bottles',
+        'listingTitle': 'Sorted PET bottles',
+      });
+    }
+    add('demands', {
+      ...common,
+      'name': 'DEMO • Balanagar Polymers',
+      'kg': 20,
+      'originalKg': 20,
+      'price': 32,
+      'collectionId': group,
+      'deadline': end,
+      'description':
+          'Kukatpally courtyard • add 5 kg at ₹24/kg to complete this batch.',
+      'recovery': 'Recycle',
+    });
+    add('trips', {
+      'location': 'Hyderabad',
+      'name': 'DEMO • Neighbourhood van',
+      'cost': 120,
+      'capacity': 20,
+      'km': 6,
+      'collectionId': group,
+      'demo': true,
+    });
+  }
   if (action == 'createHub') {
     if (!demo && !['Aggregator', 'Municipal'].contains(user['role']))
       reject('An aggregator or municipal account is required');
@@ -335,8 +404,11 @@ J apply(J s, String action, J p) {
     final x = getRow('supplies', p['id']);
     if (x['owner'] != uid || x['kg'] <= 0 || x['round'] != null)
       reject('Choose your own open lot');
+    if (x['guided'] == true) reject('Reserved for the guided collection');
     if (action == 'joinHub') {
       final hub = hubStats(getRow('hubs', p['hubId']));
+      if (hub['guided'] == true && (x['kg'] != 5 || x['price'] > 32))
+        reject('Use a 5 kg PET lot at ₹32/kg or less');
       if (x['hubId'] != null ||
           x['material'] != hub['material'] ||
           x['region'] != hub['region'] ||
@@ -537,6 +609,8 @@ J apply(J s, String action, J p) {
       reject('Invalid listing');
     final x = getRow(kind, p['id']);
     if (x['owner'] != uid) reject('Not your listing');
+    if (x['guided'] == true || x['collectionId'] != null)
+      reject('Reserved for the guided collection');
     if (x['round'] != null)
       reject('Practice fixtures are reserved for the PET walkthrough');
     final field = kind == 'trips' ? 'capacity' : 'kg';
@@ -625,6 +699,8 @@ J apply(J s, String action, J p) {
         x['owner'] == uid &&
         x['kg'] > 0 &&
         x['round'] == null &&
+        x['collectionId'] == null &&
+        x['deadline'] == base['deadline'] &&
         !reserved.contains(x['id']) &&
         _near(x, base) &&
         const [
@@ -657,9 +733,12 @@ J apply(J s, String action, J p) {
       reject('The collection deadline passed');
     final hubs = {for (final hub in rows('hubs')) hub['id']: hubStats(hub)};
     bool available(J x) {
+      if (d['collectionId'] != null && x['hubId'] != d['collectionId'])
+        return false;
       if (x['hubId'] == null) return true;
       final hub = hubs[x['hubId']];
       return hub != null &&
+          (hub['guided'] != true || d['collectionId'] == hub['id']) &&
           hub['viable'] == true &&
           (deadline == null || hub['scheduledAt'].compareTo(deadline) <= 0);
     }
@@ -704,13 +783,22 @@ J apply(J s, String action, J p) {
         if (x['hubId'] != null) ...{
           'hubId': x['hubId'],
           'hubOwner': hubs[x['hubId']]!['owner'],
-          'handlingShare':
-              (hubs[x['hubId']]!['handlingCost'] * kg / hubs[x['hubId']]!['kg'])
-                  .round(),
         },
         'location': x['location'],
       });
       left -= kg;
+    }
+    // Round cumulative shares, so a full batch pays exactly one handling fee.
+    final assignedKg = <int, int>{};
+    for (final part in parts) {
+      final int? id = part['hubId'];
+      if (id == null) continue;
+      final hub = hubs[id]!;
+      int fee(int kg) => (hub['handlingCost'] * kg / hub['kg']).round();
+      final prior = assignedKg[id] ?? 0;
+      final next = prior + (part['kg'] as int);
+      part['handlingShare'] = fee(next) - fee(prior);
+      assignedKg[id] = next;
     }
     final weight = (d['kg'] as int) - left;
     final routes =
@@ -718,6 +806,7 @@ J apply(J s, String action, J p) {
             .where(
               (t) =>
                   t['round'] == d['round'] &&
+                  t['collectionId'] == d['collectionId'] &&
                   t['capacity'] >= weight &&
                   (deadline == null ||
                       t['availableAt'] == null ||
@@ -887,6 +976,7 @@ J apply(J s, String action, J p) {
   }
   if (!custody &&
       ![
+        'startCollection',
         'createHub',
         'joinHub',
         'leaveHub',

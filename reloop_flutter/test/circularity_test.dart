@@ -109,6 +109,27 @@ Future<void> launch(
 }
 
 void main() {
+  testWidgets('Guided collection starts only inside private Hyderabad', (
+    t,
+  ) async {
+    final calls = <(String, J)>[];
+    await launch(t, 390, (a, d) async {
+      calls.add((a, d));
+      if (a == 'register') return {'token': 'test'};
+      return {
+        ...snapshot('Household'),
+        'host': true,
+        'judging': d['cityDemo'] != true,
+        'cityDemo': d['cityDemo'] == true,
+      };
+    });
+    await tapLabel(t, 'Create account');
+    expect(find.text('Start 20 kg collection'), findsNothing);
+    await tapLabel(t, 'Hyderabad demo');
+    await tapLabel(t, 'Start 20 kg collection');
+    expect(calls.last.$1, 'startCollection');
+    expect(calls.last.$2['cityDemo'], true);
+  });
   for (final width in [320.0, 360.0, 768.0, 1280.0, 1920.0]) {
     testWidgets('Private city partial booking and passport at $width', (
       t,
@@ -220,7 +241,7 @@ void main() {
     expect(find.text('Signing in…'), findsOneWidget);
     login.complete({'token': 'test'});
     await t.pumpAndSettle();
-    expect(find.textContaining('₹50 gross freight'), findsOneWidget);
+    expect(find.textContaining('₹50 estimated gross freight'), findsOneWidget);
     await tap('Trips');
     expect(find.text('Offer transport'), findsOneWidget);
     await tap('Demand');

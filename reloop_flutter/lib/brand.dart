@@ -11,6 +11,18 @@ ThemeData loopTheme() => ThemeData(
     surface: Colors.white,
   ),
   scaffoldBackgroundColor: const Color(0xfff6f9f4),
+  dividerTheme: const DividerThemeData(color: Color(0xffdbe5dc), space: 1),
+  textTheme: const TextTheme(
+    bodyMedium: TextStyle(fontSize: 14, height: 1.45, color: Color(0xff203f34)),
+    bodyLarge: TextStyle(fontSize: 16, height: 1.4, color: Color(0xff203f34)),
+  ),
+  outlinedButtonTheme: OutlinedButtonThemeData(
+    style: OutlinedButton.styleFrom(
+      minimumSize: const Size(48, 46),
+      side: const BorderSide(color: Color(0xff9cb8aa)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+    ),
+  ),
   dialogTheme: const DialogThemeData(
     backgroundColor: Colors.white,
     insetPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 20),
@@ -34,6 +46,10 @@ ThemeData loopTheme() => ThemeData(
     ),
   ),
   inputDecorationTheme: InputDecorationTheme(
+    enabledBorder: OutlineInputBorder(
+      borderSide: const BorderSide(color: Color(0xff99b2a5)),
+      borderRadius: BorderRadius.circular(8),
+    ),
     errorMaxLines: 4,
     filled: true,
     fillColor: Colors.white,
@@ -41,6 +57,7 @@ ThemeData loopTheme() => ThemeData(
   ),
   navigationBarTheme: const NavigationBarThemeData(
     backgroundColor: Colors.white,
+    height: 70,
     indicatorColor: Color(0xffdcf4cd),
     elevation: 0,
   ),

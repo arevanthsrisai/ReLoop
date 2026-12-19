@@ -86,6 +86,35 @@ void main() {
       expect(() => call(b, 'cancel', key), throwsFormatException);
     },
   );
+  test(
+    'do not merge conflicting deadlines; rounded handling sums to the batch fee',
+    () {
+      final due = after(4);
+      final base = call(b, 'demand', {
+        ...lot,
+        'deadline': due,
+      })['demands'].single;
+      call(b, 'demand', {...lot, 'deadline': after(7)});
+      expect(
+        () => call(b, 'combine', {'demandId': base['id']}),
+        throwsFormatException,
+      );
+      final batch = call(a, 'createHub', {
+        ...lot,
+        'name': 'Court',
+        'handlingCost': 10,
+        'capacity': 10,
+        'target': 3,
+        'scheduledAt': after(1),
+      })['hubs'].single;
+      for (var i = 0; i < 3; i++) {
+        final id = call(h, 'supply', {...lot, 'kg': 1})['supplies'].last['id'];
+        call(h, 'joinHub', {'id': id, 'hubId': batch['id']});
+      }
+      final parts = call(b, 'match', {'demandId': base['id']})['parts'] as List;
+      expect(parts.fold<int>(0, (n, x) => n + (x['handlingShare'] as int)), 10);
+    },
+  );
   test('transport economics and late routes', () {
     call(h, 'supply', lot);
     final d = call(b, 'demand', {

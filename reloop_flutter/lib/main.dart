@@ -124,7 +124,11 @@ class _ExchangeState extends State<Exchange> {
     return TextButton(onPressed: activate, child: Text(label));
   }
 
+  final searches = <String, String>{};
+  int searchEpoch = 0;
   void resetFilters() {
+    searchEpoch++;
+    searches.clear();
     pages.clear();
     filter = 'All';
     hubFilter = '';
@@ -306,7 +310,7 @@ class _ExchangeState extends State<Exchange> {
     child: Text(
       t,
       style: const TextStyle(
-        fontSize: 26,
+        fontSize: 28,
         fontWeight: FontWeight.w800,
         letterSpacing: -.8,
         color: forest,
@@ -349,7 +353,7 @@ class _ExchangeState extends State<Exchange> {
                           ),
                           const SizedBox(height: 10),
                           const Text(
-                            'Pool small batches of recyclables to fill industrial orders and share pickup costs.',
+                            'Sell reusable materials, find local buyers and share the cost of collection.',
                             style: TextStyle(color: mint, fontSize: 16),
                           ),
                         ],
@@ -453,13 +457,13 @@ class _ExchangeState extends State<Exchange> {
       ),
     ),
   );
-  Future<void> create(String type) async {
+  Future<void> create(String type, {bool guided = false}) async {
     final trip = type == 'trip', supply = type == 'supply';
     final loc = TextEditingController(
           text: cityDemo ? 'Hyderabad' : user['location'],
         ),
-        kg = TextEditingController(),
-        price = TextEditingController(),
+        kg = TextEditingController(text: guided ? '5' : null),
+        price = TextEditingController(text: guided ? '24' : null),
         km = TextEditingController(),
         desc = TextEditingController(),
         listingTitle = TextEditingController(),
@@ -512,7 +516,7 @@ class _ExchangeState extends State<Exchange> {
         );
         desc.text = result['description'] ?? '';
         msg =
-            "Source: ${result['source'] ?? 'not reported'}. ${known ? 'Check the suggestion' : 'Material uncertain'} and correct the fields below before publishing.";
+            "Source: ${result['source'] ?? 'not reported'}. ${known ? 'Check the suggestion' : 'Material uncertain. Try a brighter photo of one item, or choose Other'} and correct the fields below before publishing.${!known || mat == 'Plastic' || guided ? ' For bottles, use PET only for marking 1, HDPE for 2. Otherwise keep Plastic if confirmed.' : ''}";
       } on FormatException catch (e) {
         msg = e.message;
       } catch (_) {
@@ -937,6 +941,15 @@ class _ExchangeState extends State<Exchange> {
                                 'Warning: Freight exceeds material value',
                                 style: TextStyle(color: Color(0xff944216)),
                               ),
+                            if (t['id'] > 0 && r['solo'] != null)
+                              Text(
+                                (r['solo'] - t['cost']) >= 0
+                                    ? '₹${r['solo'] - t['cost']} less than separate pickup estimates'
+                                    : '₹${t['cost'] - r['solo']} above separate pickup estimates',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             landed(t, base, cost),
                             if (mine(d))
                               FilledButton(
@@ -1004,7 +1017,14 @@ class _ExchangeState extends State<Exchange> {
             children: [title(heading), ?action],
           ),
           const SizedBox(height: 8),
-          Text(subtitle),
+          Text(
+            subtitle,
+            style: const TextStyle(
+              fontSize: 15,
+              height: 1.45,
+              color: Color(0xff39584b),
+            ),
+          ),
           const SizedBox(height: 20),
           ...items,
         ],
@@ -1043,7 +1063,7 @@ class _ExchangeState extends State<Exchange> {
   }) => Card(
     margin: const EdgeInsets.only(bottom: 12),
     child: Padding(
-      padding: const EdgeInsets.all(18),
+      padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 520 ? 14 : 20),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1074,6 +1094,8 @@ class _ExchangeState extends State<Exchange> {
                 Text(
                   label,
                   style: const TextStyle(
+                    color: forest,
+                    letterSpacing: -.25,
                     fontSize: 18,
                     fontWeight: FontWeight.w700,
                   ),
@@ -1106,8 +1128,21 @@ class _ExchangeState extends State<Exchange> {
     final groups = type == 'demand' && (buyer || simulation)
         ? mergeGroups()
         : const <int, List<J>>{};
+    final query = searches[key] ?? '';
     final rows = (state[key] as List).reversed.where(
       (v) =>
+          (query.isEmpty ||
+              [
+                'name',
+                'material',
+                'listingTitle',
+                'location',
+                'origin',
+                'description',
+                'hub',
+              ].any(
+                (k) => (v[k] ?? '').toString().toLowerCase().contains(query),
+              )) &&
           (!ownOnly || mine(v)) &&
           (!supply ||
               ((filter == 'All' || v['material'] == filter) &&
@@ -1118,18 +1153,21 @@ class _ExchangeState extends State<Exchange> {
       hint,
       [
         if (supply) ...[
+          if (cityDemo) collectionGuide(),
           dashboard(),
           if (canCreateHub || batches.isNotEmpty) hubPanel(),
           if (offers.isNotEmpty)
             ExpansionTile(
               key: const PageStorageKey('offers'),
               title: const Text('Offers'),
-              initiallyExpanded: offers.any(
-                (o) =>
-                    ['Pending', 'Shortlisted'].contains(o['status']) &&
-                        o['seller'] == user['id'] ||
-                    o['status'] == 'Countered' && mine(o),
-              ),
+              initiallyExpanded:
+                  !simulation &&
+                  offers.any(
+                    (o) =>
+                        ['Pending', 'Shortlisted'].contains(o['status']) &&
+                            o['seller'] == user['id'] ||
+                        o['status'] == 'Countered' && mine(o),
+                  ),
               children: paged<J>(
                 'Offers',
                 offers.reversed.cast<J>(),
@@ -1148,6 +1186,7 @@ class _ExchangeState extends State<Exchange> {
             ),
           if (!buyer && opportunities().isNotEmpty)
             ExpansionTile(
+              key: const PageStorageKey('opportunities'),
               title: const Text('Buyer opportunities'),
               children: [
                 for (final d in opportunities())
@@ -1167,6 +1206,45 @@ class _ExchangeState extends State<Exchange> {
           spacing: 12,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            if (!searches.containsKey(key))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: OutlinedButton.icon(
+                  onPressed: () => setState(() => searches[key] = ''),
+                  icon: const Icon(Icons.search),
+                  label: const Text('Search'),
+                ),
+              )
+            else
+              SizedBox(
+                width: MediaQuery.sizeOf(context).width < 520
+                    ? double.infinity
+                    : 260,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: TextFormField(
+                    key: ValueKey('$key-$searchEpoch'),
+                    initialValue: searches[key],
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      prefixIcon: const Icon(Icons.search),
+                      suffixIcon: IconButton(
+                        tooltip: 'Clear search',
+                        icon: const Icon(Icons.close),
+                        onPressed: () => setState(() {
+                          searches.remove(key);
+                          pages.remove(key);
+                        }),
+                      ),
+                      labelText: 'Search ${heading.toLowerCase()}',
+                    ),
+                    onChanged: (text) => setState(() {
+                      searches[key] = text.trim().toLowerCase();
+                      pages.remove(key);
+                    }),
+                  ),
+                ),
+              ),
             if (supply) ...[
               SizedBox(
                 width: 210,
@@ -1219,7 +1297,7 @@ class _ExchangeState extends State<Exchange> {
         if (rows.isEmpty)
           tile(
             'No matching posts',
-            'Try clearing your filters or publishing a new post.',
+            'Clear filters or refresh to check for new activity.',
           ),
         ...paged<J>(
           key,
@@ -1232,7 +1310,11 @@ class _ExchangeState extends State<Exchange> {
                   button: Wrap(
                     children: [
                       cityButton(v),
-                      if (mine(v) && v['round'] == null) management(v, key),
+                      if (mine(v) &&
+                          v['round'] == null &&
+                          v['guided'] != true &&
+                          v['collectionId'] == null)
+                        management(v, key),
                     ],
                   ),
                 )
@@ -1244,7 +1326,11 @@ class _ExchangeState extends State<Exchange> {
                     spacing: 8,
                     children: [
                       cityButton(v),
-                      if (mine(v) && v['round'] == null) management(v, key),
+                      if (mine(v) &&
+                          v['round'] == null &&
+                          v['guided'] != true &&
+                          v['collectionId'] == null)
+                        management(v, key),
                       if (supply &&
                           v['hubId'] == null &&
                           (cityDemo || !mine(v)) &&
@@ -1301,7 +1387,7 @@ class _ExchangeState extends State<Exchange> {
     int handled(J order) {
       if (mine(order) || order['carrier'] == user['id']) return order['kg'];
       return (order['parts'] as List)
-          .where((p) => mine(p))
+          .where((p) => mine(p) || p['hubOwner'] == user['id'])
           .fold<int>(0, (n, p) => n + (p['kg'] as int));
     }
 
@@ -1402,7 +1488,7 @@ class _ExchangeState extends State<Exchange> {
           'Supply',
           'supply',
           'List material',
-          'Browse recyclable material by type and asking price.',
+          cityDemo ? 'Follow the collection below or explore local offers.' : 'List a material or browse local asking prices. Try a private collection in Profile → Hyderabad demo.',
         ),
         market(
           'demands',
@@ -1438,7 +1524,7 @@ class _ExchangeState extends State<Exchange> {
         ),
         page(
           'Impact',
-          judging || simulation
+          judging || simulation || state['practiceGroup'] == true
               ? 'Simulated orders only. These are not real environmental achievements.'
               : 'Only confirmed deliveries count. Savings compare quotes with an illustrative ₹180 per separate pickup.',
           [
