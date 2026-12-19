@@ -404,10 +404,51 @@ extension _Collector on _ExchangeState {
                       ),
                     ),
                   const SizedBox(height: 8),
-                  for (final s in (opp['suppliers'] as List).cast<J>())
-                    Text(
-                      '• ${s['name']} (${s['location']}): ${s['takeKg']} kg at ₹${s['unitPrice']}/kg',
+                  for (final s in (opp['suppliers'] as List).cast<J>()) ...[
+                    Builder(
+                      builder: (ctx) {
+                        final sThumb = lotImageUrl(s['image'] as String?, thumb: true);
+                        final sFull = lotImageUrl(s['image'] as String?, thumb: false);
+                        final sDemo = s['image'] is String && !(s['image'] as String).startsWith('db:');
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Row(
+                            children: [
+                              if (sThumb != null && sFull != null) ...[
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(6),
+                                  onTap: () => showFullImage(
+                                    sFull,
+                                    title: s['name'] as String?,
+                                    isDemo: sDemo,
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: Image.network(
+                                      sThumb,
+                                      width: 28,
+                                      height: 28,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) => const Icon(
+                                        Icons.recycling,
+                                        size: 20,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              Expanded(
+                                child: Text(
+                                  '${s['name']} (${s['location']}): ${s['takeKg']} kg at ₹${s['unitPrice']}/kg',
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
+                  ],
                   const SizedBox(height: 8),
                   Text(
                     'Supplier payments: ₹${opp['totalSupplierPayments']} · Expected industry payment: ₹${opp['expectedIndustryPayment']}',

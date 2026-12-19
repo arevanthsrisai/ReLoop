@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -664,6 +665,9 @@ class _ExchangeState extends State<Exchange> {
     }
     if(scanDraft!=null)applyItem(scanDraft);
     String grade = supply ? 'Mixed' : 'Any', plan = 'Auto';
+    Uint8List? previewBytes;
+    String? uploadedImage;
+    int? uploadedImageId;
 
     J? priceGuide;
     var guideKey = '';
@@ -701,7 +705,8 @@ class _ExchangeState extends State<Exchange> {
                 imageQuality: 70,
               );
         if (!ctx.mounted || f == null) return;
-        final bytes = base64Encode(await f.readAsBytes());
+        final rawBytes = await f.readAsBytes();
+        final bytes = base64Encode(rawBytes);
         if (!ctx.mounted) return;
         final mime = f.mimeType ?? 'image/jpeg';
         if (bytes.length > 440000) {
@@ -709,10 +714,35 @@ class _ExchangeState extends State<Exchange> {
             'Use a smaller photo or enter details manually.',
           );
         }
+        refresh(() {
+          previewBytes = rawBytes;
+          uploadedImage = null;
+          uploadedImageId = null;
+        });
+        try {
+          final up = await send('uploadImage', {'image': bytes, 'mime': mime});
+          if (ctx.mounted && up['image'] is String) {
+            refresh(() {
+              uploadedImage = up['image'] as String;
+              uploadedImageId = up['imageId'] as int?;
+            });
+          }
+        } catch (_) {
+          // Graceful fallback if mock/offline environment does not implement uploadImage.
+        }
         final List<J> items;
-        if(cachedImage==bytes && cachedItems!=null){items=cachedItems!;}else{
-          final result=await send('scan',{'image':bytes,'mime':mime});
-          items=(result['items'] as List).cast<J>();cachedImage=bytes;cachedItems=items;
+        if (cachedImage == bytes && cachedItems != null) {
+          items = cachedItems!;
+        } else {
+          final result = await send(
+            'scan',
+            uploadedImageId != null
+                ? {'imageId': uploadedImageId}
+                : {'image': bytes, 'mime': mime},
+          );
+          items = (result['items'] as List).cast<J>();
+          cachedImage = bytes;
+          cachedItems = items;
         }
         if(!ctx.mounted)return;
         if(items.isEmpty){msg='No identifiable material. Enter details manually.';return;}
@@ -764,6 +794,66 @@ class _ExchangeState extends State<Exchange> {
                         ? null
                         : () => scan(ctx, refresh, ImageSource.gallery),
                   ),
+                  if (previewBytes != null) ...[
+                    const SizedBox(height: 10),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: InkWell(
+                        onTap: () => showMemoryImage(
+                          previewBytes!,
+                          title: listingTitle.text.trim().isNotEmpty
+                              ? listingTitle.text.trim()
+                              : mat,
+                        ),
+                        child: Image.memory(
+                          previewBytes!,
+                          height: 180,
+                          width: double.infinity,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, _, _) => const Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Icon(Icons.image_outlined, size: 48, color: forest),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton.icon(
+                          icon: const Icon(Icons.zoom_in),
+                          label: const Text('Enlarge'),
+                          onPressed: () => showMemoryImage(
+                            previewBytes!,
+                            title: listingTitle.text.trim().isNotEmpty
+                                ? listingTitle.text.trim()
+                                : mat,
+                          ),
+                        ),
+                        TextButton.icon(
+                          icon: const Icon(Icons.swap_horiz),
+                          label: const Text('Replace'),
+                          onPressed: scanning
+                              ? null
+                              : () => scan(ctx, refresh, ImageSource.gallery),
+                        ),
+                        TextButton.icon(
+                          icon: const Icon(Icons.delete_outline),
+                          label: const Text('Remove'),
+                          onPressed: scanning
+                              ? null
+                              : () => refresh(() {
+                                    previewBytes = null;
+                                    uploadedImage = null;
+                                    uploadedImageId = null;
+                                    cachedImage = null;
+                                    cachedItems = null;
+                                  }),
+                        ),
+                      ],
+                    ),
+                  ],
                   if (scanning) ...[
                     const LinearProgressIndicator(),
                     const Text('Identifying…'),
@@ -1026,6 +1116,72 @@ class _ExchangeState extends State<Exchange> {
                     ],
                   ),
                 ],
+                if (supply && (previewBytes != null || listingTitle.text.trim().isNotEmpty || kg.text.trim().isNotEmpty)) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Listing preview',
+                    style: TextStyle(fontWeight: FontWeight.bold, color: forest),
+                  ),
+                  const SizedBox(height: 6),
+                  Card(
+                    color: const Color(0xfff6f9f4),
+                    margin: EdgeInsets.zero,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (previewBytes != null)
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.memory(
+                                previewBytes!,
+                                width: 56,
+                                height: 56,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => const CircleAvatar(
+                                  backgroundColor: Color(0xffe5f4dd),
+                                  child: Icon(Icons.recycling, color: forest),
+                                ),
+                              ),
+                            )
+                          else
+                            const CircleAvatar(
+                              backgroundColor: Color(0xffe5f4dd),
+                              child: Icon(Icons.recycling, color: forest),
+                            ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${listingTitle.text.trim().isNotEmpty ? listingTitle.text.trim() : mat} · ${kg.text.trim().isEmpty ? '—' : kg.text.trim()} $sellingUnit',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: forest,
+                                  ),
+                                ),
+                                Text(
+                                  purpose == 'Sell'
+                                      ? '₹${price.text.trim().isEmpty ? '—' : price.text.trim()}/$sellingUnit · $grade'
+                                      : purpose,
+                                ),
+                                if (desc.text.trim().isNotEmpty)
+                                  Text(
+                                    desc.text.trim(),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1089,6 +1245,7 @@ class _ExchangeState extends State<Exchange> {
                             'deliveryCost': int.parse(delivery.text),
                         },
                         if(!trip) 'unit':sellingUnit,
+                        'image': ?uploadedImage,
                         trip ? 'capacity' : 'kg': int.parse(kg.text),
                         trip ? 'cost' : 'price': purpose == 'Sell'
                             ? int.parse(price.text)
@@ -1411,43 +1568,175 @@ class _ExchangeState extends State<Exchange> {
     ];
   }
 
+  String? lotImageUrl(String? image, {bool thumb = false}) {
+    if (image == null || image.trim().isEmpty) return null;
+    if (image.startsWith('db:')) {
+      final id = image.substring(3);
+      final localWeb = Uri.base.host == 'localhost' || Uri.base.host == '127.0.0.1';
+      final base = localWeb ? Uri.parse('http://localhost:8082/') : Uri.base;
+      return base
+          .resolve('/lot-image?id=$id${thumb ? '&thumb=1' : ''}')
+          .toString();
+    }
+    return Uri.base.resolve('/lots/$image.png').toString();
+  }
+
+  Future<void> showFullImage(
+    String url, {
+    String? title,
+    bool isDemo = false,
+  }) => showDialog<void>(
+    context: context,
+    builder: (ctx) => Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720, maxHeight: 680),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${title ?? 'Listing image'}${isDemo ? ' · Demo image' : ''}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: forest,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: InteractiveViewer(
+                child: Image.network(
+                  url,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) => const Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Icon(Icons.broken_image_outlined, size: 48),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Future<void> showMemoryImage(Uint8List bytes, {String? title}) =>
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => Dialog(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720, maxHeight: 680),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          title ?? 'Uploaded photo',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: forest,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: InteractiveViewer(
+                    child: Image.memory(bytes, fit: BoxFit.contain),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+            ),
+          ),
+        ),
+      );
+
   Widget tile(
     String label,
     String detail, {
     Widget? button,
     String? image,
     IconData icon = Icons.recycling,
-  }) => Card(
-    margin: const EdgeInsets.only(bottom: 12),
-    child: Padding(
-      padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 520 ? 14 : 20),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (MediaQuery.textScalerOf(context).scale(14) <= 21 ||
-              MediaQuery.sizeOf(context).width >= 540) ...[
-            if (image != null)
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: Image.network(
-                  Uri.base.resolve('/lots/$image.png').toString(),
-                  width: MediaQuery.sizeOf(context).width < 520 ? 52 : 94,
-                  height: MediaQuery.sizeOf(context).width < 520 ? 52 : 94,
-                  frameBuilder: (_, child, frame, _) => frame == null
-                      ? const CircleAvatar(child: Icon(Icons.recycling))
-                      : child,
-                  fit: BoxFit.cover,
-                  semanticLabel: 'Material illustration',
-                  errorBuilder: (_, e, t) => const Icon(Icons.recycling),
+  }) {
+    final thumbUrl = lotImageUrl(image, thumb: true);
+    final fullUrl = lotImageUrl(image, thumb: false);
+    final demoImage = image != null && !image.startsWith('db:');
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 520 ? 14 : 20),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (MediaQuery.textScalerOf(context).scale(14) <= 21 ||
+                MediaQuery.sizeOf(context).width >= 540) ...[
+              if (thumbUrl != null && fullUrl != null)
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => showFullImage(
+                        fullUrl,
+                        title: label,
+                        isDemo: demoImage,
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.network(
+                          thumbUrl,
+                          width: MediaQuery.sizeOf(context).width < 520 ? 52 : 94,
+                          height: MediaQuery.sizeOf(context).width < 520 ? 52 : 94,
+                          frameBuilder: (_, child, frame, _) => frame == null
+                              ? const CircleAvatar(child: Icon(Icons.recycling))
+                              : child,
+                          fit: BoxFit.cover,
+                          semanticLabel: demoImage
+                              ? 'Demonstration material image'
+                              : 'Listing photo',
+                          errorBuilder: (_, e, t) => const Icon(Icons.recycling),
+                        ),
+                      ),
+                    ),
+                    if (demoImage)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text(
+                          'Demo image',
+                          style: TextStyle(fontSize: 10, color: Color(0xff5a7367)),
+                        ),
+                      ),
+                  ],
+                )
+              else
+                CircleAvatar(
+                  backgroundColor: const Color(0xffe5f4dd),
+                  child: Icon(icon, color: forest),
                 ),
-              )
-            else
-              CircleAvatar(
-                backgroundColor: const Color(0xffe5f4dd),
-                child: Icon(icon, color: forest),
-              ),
-            const SizedBox(width: 14),
-          ],
+              const SizedBox(width: 14),
+            ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1474,6 +1763,7 @@ class _ExchangeState extends State<Exchange> {
       ),
     ),
   );
+  }
   Set<String> get hubs => {
     for (final v in state['supplies'])
       if ((v['hub'] ?? '') != '') v['hub'] as String,

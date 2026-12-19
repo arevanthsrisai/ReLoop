@@ -63,19 +63,27 @@ img.Image decodePhoto(Uint8List bytes, {String? mime}) {
 }
 
 // Never transmit the original container or its location metadata.
+Uint8List encodeStrippedJpeg(
+  img.Image photo, {
+  int maxEdge = 1200,
+  int quality = 82,
+}) {
+  final resized = max(photo.width, photo.height) <= maxEdge
+      ? photo
+      : img.copyResize(
+          photo,
+          width: photo.width >= photo.height ? maxEdge : null,
+          height: photo.height > photo.width ? maxEdge : null,
+          interpolation: img.Interpolation.average,
+        );
+  resized.exif = img.ExifData();
+  resized.iccProfile = null;
+  return Uint8List.fromList(img.encodeJpg(resized, quality: quality));
+}
+
 String visionJpeg(img.Image photo) {
   for (final edge in [1600, 1200, 800, 512]) {
-    final resized = max(photo.width, photo.height) <= edge
-        ? photo
-        : img.copyResize(
-            photo,
-            width: photo.width >= photo.height ? edge : null,
-            height: photo.height > photo.width ? edge : null,
-            interpolation: img.Interpolation.average,
-          );
-    resized.exif = img.ExifData();
-    resized.iccProfile = null;
-    final bytes = img.encodeJpg(resized, quality: 80);
+    final bytes = encodeStrippedJpeg(photo, maxEdge: edge, quality: 80);
     if (bytes.length <= 174000) return base64Encode(bytes);
   }
   throw const FormatException('Use a smaller photo.');

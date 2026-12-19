@@ -128,7 +128,8 @@ Future<String> exchangeMarket(
 }) async {
   try {
     if (action.length > 24 ||
-        payload.length > (action == 'scan' ? 460000 : 16000))
+        payload.length >
+            (action == 'scan' || action == 'uploadImage' ? 460000 : 16000))
       reject('Invalid request size');
     final dynamic p;
     try {
@@ -138,6 +139,7 @@ Future<String> exchangeMarket(
     }
     if (p is! J) reject('Invalid request');
     if (action == 'login' || action == 'register') _throttle(p);
+    if (action == 'uploadImage') return jsonEncode(await uploadImage(p));
     if (action == 'scan') return jsonEncode(await scan(p, localKey));
     final rowsActive =
         (await pool.execute(
@@ -901,6 +903,12 @@ J apply(J s, String action, J p) {
           'kg': kg,
           'originalKg': kg,
         });
+        if (p['removeImage'] == true) {
+          x.remove('image');
+        } else if (p['image'] is String &&
+            RegExp(r'^db:\d+$').hasMatch(p['image'] as String)) {
+          x['image'] = p['image'];
+        }
       }
       if (kind == 'supplies') invalidate(x['id']);
     }
@@ -1148,6 +1156,7 @@ J apply(J s, String action, J p) {
           'unitPrice': uPrice,
           'totalCost': take * uPrice,
           'distanceKm': dist,
+          'image': x['image'],
         });
       }
       if (selected.isEmpty) continue;
@@ -1418,6 +1427,9 @@ J apply(J s, String action, J p) {
             high: intent == 'Donate' ? 0 : 1000000,
           ),
       },
+      if (p['image'] is String &&
+          RegExp(r'^db:\d+$').hasMatch(p['image'] as String))
+        'image': p['image'],
       'description': description,
     });
     if (action == 'supply') createdSupply = created;

@@ -1,25 +1,61 @@
 part of 'market.dart';
 
-Future<J> scan(J p, String? localKey) async {
-  final token = hash(text(p, 'token'));
+Future<int> _authImageUser(String token) async {
   final auth = await pool.execute(
     Sql.named(
-      r'''SELECT 1 FROM public.rl_person u JOIN public.rl_control c ON c.id=1 AND c.enabled
+      r'''SELECT u.id FROM public.rl_person u JOIN public.rl_control c ON c.id=1 AND c.enabled
       WHERE u.session_hash=@token AND (u.body->>'expires')::bigint>extract(epoch from now())*1000
-      UNION ALL SELECT 1 FROM public.loop_state l JOIN public.rl_control c ON c.id=1 AND NOT c.enabled
+      UNION ALL SELECT (u->>'id')::bigint FROM public.loop_state l JOIN public.rl_control c ON c.id=1 AND NOT c.enabled
       CROSS JOIN LATERAL jsonb_array_elements(l.data->'users') u
       WHERE l.id=1 AND u->>'session'=@token AND (u->>'expires')::bigint>extract(epoch from now())*1000 LIMIT 1''',
     ),
     parameters: {'token': token},
   );
   if (auth.isEmpty) reject('Sign in again');
+  return auth.first.first as int;
+}
+
+Future<J> uploadImage(J p) async {
+  final uid = await _authImageUser(hash(text(p, 'token')));
+  final mime = text(p, 'mime');
+  final photo = decodeUpload(text(p, 'image', max: 440000), mime);
+  final full = encodeStrippedJpeg(photo, maxEdge: 1200, quality: 82);
+  final thumb = encodeStrippedJpeg(photo, maxEdge: 320, quality: 75);
+  final inserted = await pool.execute(
+    Sql.named(
+      'INSERT INTO public.rl_image(owner,full_data,thumb) VALUES (@uid,@full,@thumb) RETURNING id',
+    ),
+    parameters: {'uid': uid, 'full': full, 'thumb': thumb},
+  );
+  final id = inserted.first.first as int;
+  return {'imageId': id, 'image': 'db:$id'};
+}
+
+Future<J> scan(J p, String? localKey) async {
+  final token = hash(text(p, 'token'));
+  final uid = await _authImageUser(token);
   final now = DateTime.now();
   scans.removeWhere((_, t) => now.difference(t).inMinutes >= 1);
   if (scans.length >= 20 ||
       scans[token] != null && now.difference(scans[token]!).inSeconds < 5)
     reject('Please wait before scanning again.');
   scans[token] = now;
-  return scanPhoto(p, localKey);
+  var scanPayload = p;
+  if (p['imageId'] is int && p['image'] == null) {
+    final rows = await pool.execute(
+      Sql.named(
+        'SELECT full_data FROM public.rl_image WHERE id=@id AND owner=@uid',
+      ),
+      parameters: {'id': p['imageId'], 'uid': uid},
+    );
+    if (rows.isEmpty) reject('Image not found');
+    scanPayload = {
+      ...p,
+      'mime': 'image/jpeg',
+      'image': base64Encode(rows.first.first as List<int>),
+    };
+  }
+  return scanPhoto(scanPayload, localKey);
 }
 
 const groqModel = 'qwen/qwen3.8-27b';
