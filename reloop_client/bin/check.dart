@@ -40,14 +40,32 @@ void main(List<String> args) async {
   verify(seed['supplies'].length == 5);
   final d = {'demandId': seed['demands'][0]['id']};
   final m = await call('match', d);
-  verify(m['left'] == 0 && m['parts'].length == 5 && m['options'].length == 2);
+  verify(
+    m['left'] == 0 &&
+        m['parts'].length == 5 &&
+        m['options'].length == 3 &&
+        m['options'].last['id'] == -1,
+  );
   final booking = {...d, 'parts': m['parts'], 'tripId': m['options'][0]['id']};
-  final o = (await call('accept', booking))['orders'][0];
+  final race = await Future.wait(
+    List.generate(
+      2,
+      (_) async => jsonDecode(
+        await c.market.exchange(
+          'accept',
+          jsonEncode({'token': token, 'demo': true, ...booking}),
+        ),
+      ),
+    ),
+  );
+  verify(race.where((v) => v['error'] != null).length == 1);
+  final o = race.singleWhere((v) => v['error'] == null)['orders'].single;
   await call('accept', booking, true);
   final key = {'orderId': o['id']};
   await call('deliver', key, true);
   await call('pickup', key);
   await call('deliver', key);
+  await call('deliver', key, true);
   final saved = (await call('snapshot'))['orders'][0];
   verify(
     saved['status'] == 'Delivered' &&
@@ -76,12 +94,18 @@ void main(List<String> args) async {
     (await call('match', {'demandId': state['demands'].first['id']}))['left'] ==
         5,
   );
+  final repeat = await call('replay');
+  verify(
+    repeat['communityKg'] == 100 &&
+        repeat['supplies'].where((x) => x['material'] == 'PET').length == 5,
+  );
+  await call('replay', {}, true);
   demo = false;
   verify((await call('snapshot'))['orders'].isEmpty);
   await call('logout');
   await call('snapshot', {}, true);
   print(
-    'PASS: auth, demo isolation, inventory, partial and full match, transport, repeat booking rejection, pickup, delivery, 100 kg / INR 520 estimated saving, logout',
+    'PASS: auth, demo isolation, inventory, partial and full match, transport, concurrent duplicate rejection, private replay, pickup, delivery, 100 kg / INR 520 estimated saving, logout',
   );
   c.close();
 }

@@ -1,0 +1,324 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:reloop_flutter/main.dart';
+import 'package:reloop_flutter/brand.dart';
+
+void main() {
+  testWidgets('Both recycling roles can sign up', (t) async {
+    await t.pumpWidget(MaterialApp(theme: loopTheme(), home: const Exchange()));
+    await t.tap(find.text('Household'));
+    await t.pumpAndSettle();
+    for (final role in ['Recycler', 'Collector']) {
+      expect(find.text(role), findsOneWidget);
+    }
+  });
+  for (final width in [360.0, 1280.0]) {
+    testWidgets('Recycler navigates offers and logistics at $width', (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = Size(width, 800);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final calls = <(String, J)>[];
+      final lot = {
+        'material': 'PET',
+        'kg': 20,
+        'price': 15,
+        'name': 'Seller',
+        'owner': 2,
+        'id': 3,
+        'location': 'Guntur',
+        'hub': 'West',
+      };
+      final snapshot = {
+        'user': {
+          'name': 'Buyer',
+          'id': 1,
+          'role': 'Recycler',
+          'location': 'Guntur',
+        },
+        'supplies': [lot],
+        'demands': [
+          {...lot, 'owner': 1, 'id': 4},
+        ],
+        'trips': [],
+        'history': [],
+        'offers': [],
+        'orders': [],
+        'communityKg': 42,
+      };
+      await t.pumpWidget(
+        MaterialApp(
+          theme: loopTheme(),
+          home: Exchange(
+            exchange: (a, d) async {
+              calls.add((a, d));
+              if (a == 'register') return {'token': 'abc'};
+              if (a == 'match') {
+                return {
+                  'parts': [lot],
+                  'left': 0,
+                  'solo': 180,
+                  'options': [
+                    {
+                      'name': 'Buyer pickup',
+                      'id': -1,
+                      'score': 90,
+                      'cost': 45,
+                      'km': 0,
+                    },
+                    {
+                      'name': 'Seller delivery',
+                      'id': -2,
+                      'score': 85,
+                      'cost': 60,
+                      'km': 0,
+                    },
+                  ],
+                };
+              }
+              return snapshot;
+            },
+          ),
+        ),
+      );
+      Future<void> tap(String label) async {
+        final f = find.text(label).last;
+        await t.ensureVisible(f);
+        await t.pumpAndSettle();
+        await t.tap(f);
+        await t.pumpAndSettle();
+      }
+
+      await tap('Create account');
+      await tap('Make offer');
+      expect(find.textContaining('₹15/kg'), findsWidgets);
+      await t.enterText(find.byType(TextField).last, '66');
+      await tap('Send offer');
+      expect(calls.last.$1, 'bid');
+      expect(calls.last.$2['cost'], 66);
+      await tap('Demand');
+      await tap('Match suppliers');
+      await t.enterText(find.byType(TextField).last, '75');
+      await tap('Book pickup');
+      expect(calls.last.$1, 'accept');
+      expect(calls.last.$2['tripId'], -1);
+      expect(calls.last.$2['pickupCost'], 75);
+      expect(find.text('Order booked. See Orders for pickup.'), findsOneWidget);
+      await tap('Match suppliers');
+      await tap('Book delivery');
+      expect(calls.last.$2['tripId'], -2);
+      expect(calls.last.$2.containsKey('pickupCost'), false);
+      await tap('Impact');
+      expect(find.textContaining('42 kg'), findsWidgets);
+      await t.tap(find.byTooltip('Profile'));
+      await t.pumpAndSettle();
+      await tap('Edit profile');
+      await t.enterText(find.byType(TextField).last, 'Tirupati');
+      await tap('Save profile');
+      expect(calls.last.$2['location'], 'Tirupati');
+    });
+  }
+
+  test('Valuation uses only active asks for the chosen material', () {
+    expect(
+      estimate(
+        [
+          {'material': 'PET', 'price': 10, 'kg': 3},
+          {'material': 'PET', 'price': 20, 'kg': 7},
+          {'material': 'PET', 'price': 200, 'kg': 0},
+          {'material': 'Steel', 'price': 80, 'kg': 9},
+        ],
+        'PET',
+        4,
+      ),
+      contains('₹60 for 4 kg'),
+    );
+    expect(estimate([], 'Steel', 4), contains('No active'));
+  });
+  final lot = <String, dynamic>{
+    'id': 3,
+    'owner': 1,
+    'material': 'PET',
+    'kg': 10,
+    'price': 12,
+    'location': 'Guntur',
+    'name': 'Seller',
+    'cadence': 'Weekly',
+    'nextDue': '2020-10-20T12:00:00Z',
+    'hub': 'Park',
+  };
+  final offer = <String, dynamic>{
+    'id': 4,
+    'owner': 2,
+    'seller': 1,
+    'supplyId': 3,
+    'material': 'PET',
+    'buyer': 'Buyer',
+    'kg': 5,
+    'price': 10,
+    'status': 'Pending',
+    'cost': 25,
+  };
+  final order = <String, dynamic>{
+    ...lot,
+    'carrier': 1,
+    'trip': 'Van',
+    'cost': 75,
+    'solo': 180,
+    'parts': [lot],
+    'status': 'Delivered',
+    'demandId': 5,
+    'updated': '2026-05-15',
+  };
+  late List<(String, J)> calls;
+  Future<void> start(WidgetTester t, J data) async {
+    calls = [];
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(360, 850);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.view.resetPhysicalSize);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: loopTheme(),
+        home: Exchange(
+          exchange: (a, d) async {
+            calls.add((a, d));
+            if (a == 'register') return {'token': 'example'};
+            return {
+              'user': {
+                'id': 1,
+                'name': 'Seller',
+                'location': 'Guntur',
+                'role': 'Collector',
+              },
+              'supplies': [lot],
+              'history': [lot],
+              'demands': [],
+              'trips': [],
+              'offers': [],
+              'orders': [],
+              ...data,
+            };
+          },
+        ),
+      ),
+    );
+    await tapLabel(t, 'Create account');
+  }
+
+  testWidgets('Seller counters and manages recurring supply', (t) async {
+    await start(t, {
+      'offers': [offer],
+    });
+    await tapLabel(t, 'Counter');
+    await t.enterText(find.byType(TextField).last, '13');
+    await tapLabel(t, 'Send counteroffer');
+    expect(calls.last.$1, 'counter');
+    expect(calls.last.$2['price'], 13);
+    expect(calls.last.$2['offerId'], 4);
+    await tapLabel(t, 'Offers');
+    await tapLabel(t, 'My listing history');
+    await tapLabel(t, 'Renew listing');
+    await tapLabel(t, 'Renew listing');
+    expect(calls.last.$1, 'renew');
+    expect(calls.last.$2['id'], 3);
+    await tapLabel(t, 'My listing history');
+    await tapLabel(t, 'Edit listing');
+    await t.enterText(find.byType(TextField).first, '11');
+    await tapLabel(t, 'Save listing');
+    expect(find.text('Only 10 kg available'), findsOneWidget);
+    await t.enterText(find.byType(TextField).first, '9');
+    await tapLabel(t, 'Save listing');
+    expect(calls.last.$1, 'edit');
+    expect(calls.last.$2['kg'], 9);
+    await tapLabel(t, 'Close post');
+    await tapLabel(t, 'Close post');
+    expect(calls.last.$2['kind'], 'supplies');
+  });
+  testWidgets('Buyer declines a counteroffer', (t) async {
+    await start(t, {
+      'offers': [
+        {...offer, 'owner': 1, 'seller': 2, 'status': 'Countered'},
+      ],
+    });
+    await tapLabel(t, 'Decline');
+    expect(calls.last.$1, 'decideOffer');
+    expect(calls.last.$2['shortlist'], false);
+  });
+  testWidgets('Supply posts hub, frequency and positive fee', (t) async {
+    await start(t, {});
+    await tapLabel(t, 'List material');
+    Future<void> fill(String label, String text) async {
+      final control = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == label,
+      );
+      await t.ensureVisible(control);
+      await t.enterText(control, text);
+      await t.pumpAndSettle();
+    }
+
+    await fill('Quantity (kg)', '6');
+    await fill('Asking price (₹/kg)', '12');
+    expect(find.textContaining('Estimated value: ₹72'), findsOneWidget);
+    await tapLabel(t, 'Once');
+    await tapLabel(t, 'Weekly');
+    await fill('Pickup hub (optional)', 'Park');
+    await fill('Delivery fee (₹, optional)', '42');
+    await tapLabel(t, 'Publish');
+    expect(calls.last.$1, 'supply');
+    expect(calls.last.$2['hub'], 'Park');
+    expect(calls.last.$2['deliveryCost'], 42);
+    expect(calls.last.$2['cadence'], 'Weekly');
+  });
+  testWidgets('Shortlisted offers are actionable for sellers', (t) async {
+    await start(t, {
+      'offers': [
+        {...offer, 'status': 'Shortlisted'},
+      ],
+    });
+    expect(find.text('Accept offer'), findsOneWidget);
+    await tapLabel(t, 'Accept offer');
+    await tapLabel(t, 'Confirm order');
+    expect(calls.last.$1, 'agree');
+    expect(calls.last.$2['offerId'], 4);
+  });
+  testWidgets('Locked judging collector cannot confirm for another carrier', (
+    t,
+  ) async {
+    await start(t, {
+      'locked': true,
+      'judging': true,
+      'orders': [
+        {...order, 'status': 'Accepted', 'carrier': 2},
+      ],
+    });
+    await tapLabel(t, 'Orders');
+    expect(find.text('Confirm pickup'), findsNothing);
+    await t.tap(find.byTooltip('Profile'));
+    await t.pumpAndSettle();
+    expect(find.text('Edit profile'), findsNothing);
+  });
+  testWidgets('Only private demo permits replay; delivered impact is charted', (
+    t,
+  ) async {
+    await start(t, {
+      'orders': [order],
+    });
+    await tapLabel(t, 'Impact');
+    expect(find.text('Repeat PET demo'), findsNothing);
+    expect(find.text('Delivered weight by material'), findsOneWidget);
+    await tapLabel(t, 'PET demo');
+    await tapLabel(t, 'Repeat PET demo');
+    await tapLabel(t, 'Repeat PET demo');
+    expect(calls.last.$1, 'replay');
+    expect(calls.last.$2['demo'], true);
+  });
+}
+
+Future<void> tapLabel(WidgetTester t, String label) async {
+  final f = find.text(label).last;
+  await t.ensureVisible(f);
+  await t.pumpAndSettle();
+  await t.tap(f);
+  await t.pumpAndSettle();
+}

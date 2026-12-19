@@ -6,6 +6,8 @@ import 'package:reloop_client/reloop_client.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'brand.dart';
+import 'city_stub.dart' if (dart.library.js_interop) 'city_web.dart';
+part 'workflows.dart';
 
 typedef J = Map<String, dynamic>;
 const kinds = [
@@ -33,7 +35,8 @@ void main() => runApp(
 );
 
 class Exchange extends StatefulWidget {
-  const Exchange({super.key});
+  const Exchange({super.key, this.exchange});
+  final Future<J> Function(String, J)? exchange;
   @override
   State<Exchange> createState() => _ExchangeState();
 }
@@ -41,6 +44,14 @@ class Exchange extends StatefulWidget {
 class _ExchangeState extends State<Exchange> {
   Client? api;
   String token = '', filter = 'All', role = 'Household';
+  String hubFilter = '';
+  bool ownOnly = false;
+  void resetFilters() {
+    filter = 'All';
+    hubFilter = '';
+    ownOnly = false;
+  }
+
   bool register = true, busy = false, demo = false;
   J state = {};
   bool live = false;
@@ -62,6 +73,8 @@ class _ExchangeState extends State<Exchange> {
   }
 
   Future<J> send(String action, [J data = const {}]) async {
+    final payload = {'token': token, 'demo': demo, 'live': live, ...data};
+    if (widget.exchange != null) return widget.exchange!(action, payload);
     if (api == null) {
       var host = const String.fromEnvironment('API_URL');
       if (host.isEmpty) {
@@ -74,10 +87,7 @@ class _ExchangeState extends State<Exchange> {
       );
     }
     final result = jsonDecode(
-      await api!.market.exchange(
-        action,
-        jsonEncode({'token': token, 'demo': demo, 'live': live, ...data}),
-      ),
+      await api!.market.exchange(action, jsonEncode(payload)),
     );
     if (result['error'] != null) throw FormatException(result['error']);
     return result;
@@ -107,16 +117,28 @@ class _ExchangeState extends State<Exchange> {
 
   Future<void> update(String a, [J data = const {}]) => run(() async {
     state = await send(a, data);
+    final confirmation = switch (a) {
+      'accept' => 'Order booked. See Orders for pickup.',
+      'pickup' => 'Pickup confirmed. The buyer can now confirm delivery.',
+      'deliver' => 'Delivery confirmed. See Impact for the material passport.',
+      'supply' || 'demand' || 'trip' => 'Post published.',
+      'decideOffer' =>
+        data['shortlist'] == true ? 'Offer shortlisted.' : 'Offer declined.',
+      _ => null,
+    };
+    if (confirmation != null) note(confirmation);
   });
   Widget field(
     TextEditingController c,
     String label, {
     bool secret = false,
     bool numeric = false,
+    ValueChanged<String>? onChanged,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 14),
     child: TextField(
       controller: c,
+      onChanged: onChanged,
       obscureText: secret,
       keyboardType: numeric ? TextInputType.number : TextInputType.text,
       decoration: InputDecoration(labelText: label),
@@ -132,6 +154,7 @@ class _ExchangeState extends State<Exchange> {
     child: DropdownButtonFormField<String>(
       key: ValueKey('$label$value'),
       initialValue: value,
+      isExpanded: true,
       decoration: InputDecoration(labelText: label),
       items: [
         for (final v in names) DropdownMenuItem(value: v, child: Text(v)),
@@ -156,67 +179,101 @@ class _ExchangeState extends State<Exchange> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 460),
             child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Row(
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ColoredBox(
+                    color: forest,
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Row(
+                            children: [
+                              Icon(Icons.all_inclusive, size: 42, color: mint),
+                              SizedBox(width: 10),
+                              Text(
+                                'ReLoop',
+                                style: TextStyle(
+                                  fontSize: 30,
+                                  fontWeight: FontWeight.w900,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          const Text(
+                            'Pool small batches of recyclables to fill industrial orders and share pickup costs.',
+                            style: TextStyle(color: mint, fontSize: 16),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Icon(Icons.all_inclusive, size: 42, color: forest),
-                        SizedBox(width: 10),
-                        Text(
-                          'ReLoop',
-                          style: TextStyle(
-                            fontSize: 30,
-                            fontWeight: FontWeight.w900,
-                            color: forest,
+                        title(
+                          register ? 'Create your account' : 'Welcome back',
+                        ),
+                        const SizedBox(height: 20),
+                        if (register) ...[
+                          field(name, 'Name or organisation'),
+                          field(city, 'City'),
+                          dropdown(
+                            [
+                              'Household',
+                              'Industry',
+                              'Recycler',
+                              'Transporter',
+                              'Collector',
+                            ],
+                            role,
+                            'Account type',
+                            (v) => setState(() => role = v),
+                          ),
+                        ],
+                        field(email, 'Email'),
+                        field(
+                          password,
+                          'Password · 8+ characters',
+                          secret: true,
+                        ),
+                        FilledButton(
+                          onPressed: () => run(() async {
+                            final r = await send(
+                              register ? 'register' : 'login',
+                              {
+                                'name': name.text,
+                                'email': email.text,
+                                'password': password.text,
+                                'location': city.text,
+                                'role': role,
+                              },
+                            );
+                            token = r['token'];
+                            password.clear();
+                            state = await send('snapshot');
+                          }),
+                          child: Text(register ? 'Create account' : 'Sign in'),
+                        ),
+                        TextButton(
+                          onPressed: () => setState(() => register = !register),
+                          child: Text(
+                            register
+                                ? 'Already registered? Sign in'
+                                : 'Create an account',
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Pool small batches of recyclables to fill industrial orders and share pickup costs.',
-                    ),
-                    const SizedBox(height: 26),
-                    if (register) ...[
-                      field(name, 'Name or organisation'),
-                      field(city, 'City'),
-                      dropdown(
-                        ['Household', 'Industry', 'Transporter'],
-                        role,
-                        'Account type',
-                        (v) => setState(() => role = v),
-                      ),
-                    ],
-                    field(email, 'Email'),
-                    field(password, 'Password · 8+ characters', secret: true),
-                    FilledButton(
-                      onPressed: () => run(() async {
-                        final r = await send(register ? 'register' : 'login', {
-                          'name': name.text,
-                          'email': email.text,
-                          'password': password.text,
-                          'location': city.text,
-                          'role': role,
-                        });
-                        token = r['token'];
-                        password.clear();
-                        state = await send('snapshot');
-                      }),
-                      child: Text(register ? 'Create account' : 'Sign in'),
-                    ),
-                    TextButton(
-                      onPressed: () => setState(() => register = !register),
-                      child: Text(
-                        register
-                            ? 'Already registered? Sign in'
-                            : 'Create an account',
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -235,8 +292,9 @@ class _ExchangeState extends State<Exchange> {
         subtype = TextEditingController(),
         condition = TextEditingController(),
         recovery = TextEditingController();
-    String mat = 'PET', msg = '';
-    bool scanning = false;
+    final hub = TextEditingController(), delivery = TextEditingController();
+    String mat = 'PET', msg = '', cadence = 'Once';
+    bool scanning = false, allowFallback = false;
     final data = await showDialog<J>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -256,6 +314,19 @@ class _ExchangeState extends State<Exchange> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (supply) ...[
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: allowFallback,
+                    onChanged: scanning
+                        ? null
+                        : (v) => refresh(() => allowFallback = v ?? false),
+                    title: const Text(
+                      'Allow another hosted vision provider if configured',
+                    ),
+                    subtitle: const Text(
+                      'Optional. Otherwise only NVIDIA and the ReLoop classifier are used.',
+                    ),
+                  ),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.add_a_photo_outlined),
                     label: Text(scanning ? 'Identifying…' : 'Scan a photo'),
@@ -280,6 +351,7 @@ class _ExchangeState extends State<Exchange> {
                               }
                               final result = await send('scan', {
                                 'image': bytes,
+                                'allowVisionFallback': allowFallback,
                                 'mime': mime,
                               });
                               if (!ctx.mounted) return;
@@ -325,8 +397,20 @@ class _ExchangeState extends State<Exchange> {
                 field(
                   kg,
                   trip ? 'Capacity (kg)' : 'Quantity (kg)',
+                  onChanged: (_) => refresh(() {}),
                   numeric: true,
                 ),
+                if (!trip)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: Text(
+                      estimate(state['supplies'], mat, int.tryParse(kg.text)),
+                      style: const TextStyle(
+                        color: forest,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
                 field(
                   price,
                   trip
@@ -339,9 +423,27 @@ class _ExchangeState extends State<Exchange> {
                 field(loc, trip ? 'Destination city' : 'City'),
                 if (trip) field(km, 'Estimated detour (km)', numeric: true),
                 if (supply) ...[
+                  dropdown(
+                    ['Once', 'Weekly', 'Monthly'],
+                    cadence,
+                    'Frequency',
+                    (v) => refresh(() => cadence = v),
+                  ),
+                  if (cadence != 'Once')
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 16),
+                      child: Text(
+                        'Renew manually in My listing history when the next batch is due.',
+                      ),
+                    ),
+                  field(hub, 'Pickup hub (optional)'),
+                  field(delivery, 'Delivery fee (₹, optional)', numeric: true),
                   field(listingTitle, 'Listing title'),
                   field(subtype, 'Probable subtype'),
                   field(condition, 'Visible condition'),
+                  const Text(
+                    'Prefer safe reuse first, then repair. Separate damaged materials for a suitable recycler. Never reuse contaminated packaging for food.',
+                  ),
                   field(recovery, 'Recovery methods (separate with ;)'),
                   field(desc, 'Description'),
                 ],
@@ -361,6 +463,7 @@ class _ExchangeState extends State<Exchange> {
                             kg,
                             price,
                             if (trip) km,
+                            if (delivery.text.trim().isNotEmpty) delivery,
                           ].any((c) => (int.tryParse(c.text) ?? 0) <= 0) ||
                           loc.text.trim().isEmpty) {
                         refresh(
@@ -382,6 +485,13 @@ class _ExchangeState extends State<Exchange> {
                       }
                       Navigator.pop(ctx, {
                         'material': mat,
+                        if (supply) ...{
+                          'cadence': cadence,
+                          if (hub.text.trim().isNotEmpty)
+                            'hub': hub.text.trim(),
+                          if (delivery.text.trim().isNotEmpty)
+                            'deliveryCost': int.parse(delivery.text),
+                        },
                         trip ? 'capacity' : 'kg': int.parse(kg.text),
                         trip ? 'cost' : 'price': int.parse(price.text),
                         'location': loc.text,
@@ -413,73 +523,131 @@ class _ExchangeState extends State<Exchange> {
     });
     final r = result;
     if (!mounted || r == null) return;
+    final pickup = GlobalKey<FormState>();
+    final base = (r['parts'] as List).fold<int>(
+      0,
+      (n, x) => n + (x['kg'] as int) * ((x['price'] ?? d['price']) as int),
+    );
+    var cost = '${r['solo']}';
     final chosen = await showDialog<int>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        scrollable: true,
-        title: Text('${d['material']} • ${d['kg']} kg requested'),
-        content: SizedBox(
-          width: 460,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              title('${d['kg'] - r['left']} kg matched'),
-              const Text('Same material, within budget • lowest price first'),
-              const Divider(),
-              for (final x in r['parts'])
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(x['name']),
-                  subtitle: Text(x['location']),
-                  trailing: Text("${x['kg']} kg"),
-                ),
-              if (r['left'] > 0)
-                Text("Still needed: ${r['left']} kg. Add more supply to book.")
-              else ...[
-                Text(
-                  "Separate pickups: ₹${r['solo']} estimated at ₹180 per supplier.",
-                ),
-                if (r['options'].isEmpty)
-                  const Text('No vehicle with enough capacity for this city.'),
-                for (final t in r['options'])
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            "${t['name']} · ₹${t['cost']}",
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          Text(
-                            "${t['km']} km detour · ₹${d['kg'] * d['price'] - t['cost']} net after transport (est.)",
-                          ),
-                          if (d['owner'] == user['id'])
-                            FilledButton(
-                              onPressed: () => Navigator.pop(ctx, t['id']),
-                              child: const Text('Accept trip'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) => AlertDialog(
+          scrollable: true,
+          title: Text('${d['material']} • ${d['kg']} kg requested'),
+          content: SizedBox(
+            width: 460,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                title('${d['kg'] - r['left']} kg matched'),
+                const Text('Same material, within budget • lowest price first'),
+                const Divider(),
+                for (final x in r['parts'])
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(x['name']),
+                    subtitle: Text(
+                      "${x['location']}${(x['hub'] ?? '') == '' ? '' : ' · ${x['hub']}'} · ₹${x['price'] ?? d['price']}/kg",
+                    ),
+                    trailing: Text("${x['kg']} kg"),
+                  ),
+                if (r['left'] > 0)
+                  Text(
+                    "Still needed: ${r['left']} kg. Add more supply to book.",
+                  )
+                else ...[
+                  Text(
+                    "Separate pickups: ₹${r['solo']} estimated at ₹180 per pickup point. Lots at the same city hub share one stop.",
+                  ),
+                  Text(
+                    'Material total: ₹$base. Scores weigh cost, coverage, logistics and carrier history.',
+                  ),
+                  if (r['options'].isEmpty)
+                    const Text(
+                      'No vehicle with enough capacity for this city.',
+                    ),
+                  for (final t in r['options'])
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              "${t['name']}${t['score'] == null ? '' : ' · ${t['score']}/100'}",
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: forest,
+                                fontSize: 17,
+                              ),
                             ),
-                        ],
+                            if (t['id'] == -1 && mine(d)) ...[
+                              const Text(
+                                'Score based on the initial pickup estimate.',
+                              ),
+                              const SizedBox(height: 12),
+                              Form(
+                                key: pickup,
+                                child: TextFormField(
+                                  initialValue: cost,
+                                  keyboardType: TextInputType.number,
+                                  onChanged: (v) => refresh(() => cost = v),
+                                  validator: (v) =>
+                                      (int.tryParse(v ?? '') ?? 0) > 0
+                                      ? null
+                                      : 'Enter a positive whole number',
+                                  decoration: const InputDecoration(
+                                    labelText: 'Pickup estimate (₹)',
+                                  ),
+                                ),
+                              ),
+                            ] else
+                              Text(
+                                "₹${t['cost']} transport${t['id'] > 0 ? ' · ${t['km']} km detour' : ''}",
+                              ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              child: Text(
+                                "Estimated total with transport: ₹${base + (t['id'] == -1 ? (int.tryParse(cost) ?? 0) : t['cost'] as int)}",
+                              ),
+                            ),
+                            if (mine(d))
+                              FilledButton(
+                                onPressed: () {
+                                  if (t['id'] != -1 ||
+                                      pickup.currentState!.validate()) {
+                                    Navigator.pop(ctx, t['id']);
+                                  }
+                                },
+                                child: Text(switch (t['id']) {
+                                  -1 => 'Book pickup',
+                                  -2 => 'Book delivery',
+                                  _ => 'Accept trip',
+                                }),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
+                ],
               ],
-            ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
-          ),
-        ],
       ),
     );
     if (chosen != null) {
       await update('accept', {
         'demandId': d['id'],
         'tripId': chosen,
+        if (chosen == -1) 'pickupCost': int.parse(cost),
         'parts': r['parts'],
       });
     }
@@ -496,7 +664,9 @@ class _ExchangeState extends State<Exchange> {
       constraints: const BoxConstraints(maxWidth: 1020),
       child: ListView(
         key: PageStorageKey(heading),
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.all(
+          MediaQuery.sizeOf(context).width < 520 ? 14 : 28,
+        ),
         children: [
           Wrap(
             alignment: WrapAlignment.spaceBetween,
@@ -513,6 +683,26 @@ class _ExchangeState extends State<Exchange> {
       ),
     ),
   );
+  // Pair cards only where both columns have room for the listing controls.
+  List<Widget> responsiveRows(List<Widget> cards) {
+    if (MediaQuery.sizeOf(context).width < 1140) return cards;
+    return [
+      for (var i = 0; i < cards.length; i += 2)
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: cards[i]),
+            const SizedBox(width: 14),
+            Expanded(
+              child: i + 1 < cards.length
+                  ? cards[i + 1]
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+    ];
+  }
+
   Widget tile(
     String label,
     String detail, {
@@ -555,8 +745,11 @@ class _ExchangeState extends State<Exchange> {
                   ),
                 ),
                 const SizedBox(height: 5),
-                Text(detail),
-                ?button,
+                Text(
+                  detail.trim(),
+                  style: const TextStyle(height: 1.5, color: Color(0xff39584b)),
+                ),
+                if (button != null) ...[const SizedBox(height: 12), button],
               ],
             ),
           ),
@@ -564,6 +757,10 @@ class _ExchangeState extends State<Exchange> {
       ),
     ),
   );
+  Set<String> get hubs => {
+    for (final v in state['supplies'])
+      if ((v['hub'] ?? '') != '') v['hub'] as String,
+  };
   Widget market(
     String key,
     String heading,
@@ -573,63 +770,76 @@ class _ExchangeState extends State<Exchange> {
   ) {
     final trip = type == 'trip', supply = type == 'supply';
     final rows = (state[key] as List).reversed.where(
-      (v) => !supply || filter == 'All' || v['material'] == filter,
+      (v) =>
+          (!ownOnly || mine(v)) &&
+          (!supply ||
+              ((filter == 'All' || v['material'] == filter) &&
+                  (hubFilter.isEmpty || v['hub'] == hubFilter))),
     );
     return page(
       heading,
       hint,
       [
-        if (supply && judging) ...[
-          tile(
-            'Your collection board',
-            "${user['location']}  •  ${user['role']}\n${(state['history'] as List).where((v) => v['kg'] > 0).length} active lots  ·  ${(state['offers'] as List).where((v) => v['status'] == 'Pending').length} pending offers",
-            icon: Icons.home_outlined,
+        if (supply) ...[
+          Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            decoration: BoxDecoration(
+              color: forest,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  "${user['name']} · ${user['role']}",
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 20,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  "${user['location']}  /  ${history.where((v) => v['kg'] > 0).length} active lots  /  ${offers.where((o) => ['Pending', 'Countered', 'Shortlisted'].contains(o['status'])).length} open offers",
+                  style: const TextStyle(color: mint),
+                ),
+              ],
+            ),
           ),
-          if ((state['offers'] as List).isNotEmpty)
+          if (offers.isNotEmpty)
             ExpansionTile(
-              initiallyExpanded: true,
-              title: Text(buyer ? 'Sent offers' : 'Incoming offers'),
-              children: [
-                for (final o in state['offers'])
-                  tile(
-                    "${o['title']} · ₹${o['price']}/kg",
-                    "${o['name']} • ${o['kg']} kg • ${o['status']}",
-                    button:
-                        o['status'] == 'Pending' && o['seller'] == user['id']
-                        ? Wrap(
-                            children: [
-                              for (final yes in [true, false])
-                                TextButton(
-                                  onPressed: () => update('decideOffer', {
-                                    'offerId': o['id'],
-                                    'shortlist': yes,
-                                  }),
-                                  child: Text(yes ? 'Shortlist' : 'Decline'),
-                                ),
-                            ],
-                          )
-                        : null,
-                  ),
-              ],
+              key: const PageStorageKey('offers'),
+              title: const Text('Offers'),
+              initiallyExpanded: offers.any(
+                (o) =>
+                    ['Pending', 'Shortlisted'].contains(o['status']) &&
+                        o['seller'] == user['id'] ||
+                    o['status'] == 'Countered' && mine(o),
+              ),
+              children: [for (final o in offers.reversed) offerTile(o)],
             ),
-          if ((state['history'] as List).isNotEmpty)
+          if (history.isNotEmpty)
             ExpansionTile(
+              key: const PageStorageKey('listingHistory'),
               title: const Text('My listing history'),
-              children: [
-                for (final h in state['history'])
-                  tile(
-                    h['listingTitle'] ?? h['material'],
-                    "${h['originalKg'] ?? h['kg']} kg listed  ·  ${h['kg']} kg available",
-                    image: h['image'],
-                  ),
-              ],
+              children: [for (final h in history.reversed) historyTile(h)],
             ),
-          if (!buyer)
+          if (!buyer &&
+              history.any(
+                (v) =>
+                    v['kg'] > 0 &&
+                    (state['demands'] as List).any(
+                      (d) =>
+                          d['material'] == v['material'] &&
+                          v['price'] <= d['price'],
+                    ),
+              ))
             ExpansionTile(
               title: const Text('Buyer opportunities'),
               children: [
                 for (final d in state['demands'])
-                  if ((state['history'] as List).any(
+                  if (history.any(
                     (v) =>
                         v['kg'] > 0 &&
                         v['material'] == d['material'] &&
@@ -647,37 +857,105 @@ class _ExchangeState extends State<Exchange> {
             ),
           const SizedBox(height: 16),
         ],
-        if (supply)
-          dropdown(
-            ['All', ...kinds],
-            filter,
-            'Filter by material',
-            (v) => setState(() => filter = v),
+        Wrap(
+          spacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (supply) ...[
+              SizedBox(
+                width: 210,
+                child: dropdown(
+                  ['All', ...kinds],
+                  filter,
+                  'Filter by material',
+                  (v) => setState(() => filter = v),
+                ),
+              ),
+              if (hubs.isNotEmpty || hubFilter.isNotEmpty)
+                SizedBox(
+                  width: 210,
+                  child: dropdown(
+                    [
+                      'All hubs',
+                      ...({...hubs, if (hubFilter.isNotEmpty) hubFilter}
+                        ..remove('All hubs')),
+                    ],
+                    hubFilter.isEmpty ? 'All hubs' : hubFilter,
+                    'Pickup hub',
+                    (v) => setState(() => hubFilter = v == 'All hubs' ? '' : v),
+                  ),
+                ),
+            ],
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: FilterChip(
+                selected: ownOnly,
+                onSelected: (v) => setState(() => ownOnly = v),
+                label: const Text('My posts'),
+              ),
+            ),
+          ],
+        ),
+        if (supply && filter != 'All')
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Text(estimate(state['supplies'], filter, null)),
           ),
         if (rows.isEmpty)
           tile(
             'No matching posts',
-            'Publish a post or switch to the PET demo.',
+            'Try clearing your filters or publishing a new post.',
           ),
-        for (final v in rows)
-          trip
-              ? tile(
-                  "${v['name']} · ₹${v['cost']}",
-                  "${v['origin'] ?? 'Pickup'} → ${v['location']} · ${v['capacity']} kg available · ${v['km']} km estimated detour",
-                  icon: Icons.local_shipping_outlined,
-                )
-              : tile(
-                  "${v['listingTitle'] ?? v['material']}  ·  ${v['kg']} kg",
-                  "${v['name']} • ${v['location']}\n₹${v['price']}/kg  ${v['description'] ?? ''}\n${[if (v['listingTitle'] != null) v['material'], v['probableSubtype'], v['visibleCondition'], ...?(v['suggestedRecoveryMethods'] as List?)].whereType<String>().join(' · ')}",
-                  image: v['image'],
-                  button: supply
-                      ? null
-                      : TextButton.icon(
-                          icon: const Icon(Icons.hub_outlined),
-                          onPressed: () => match(v),
-                          label: const Text('Match suppliers'),
-                        ),
-                ),
+        ...responsiveRows([
+          for (final v in rows)
+            trip
+                ? tile(
+                    "${v['name']} · ₹${v['cost']}",
+                    "${v['origin'] ?? 'Pickup'} → ${v['location']} · ${v['capacity']} kg available · ${v['km']} km estimated detour",
+                    icon: Icons.local_shipping_outlined,
+                    button: Wrap(
+                      children: [
+                        cityButton(v),
+                        if (mine(v) && v['round'] == null) management(v, key),
+                      ],
+                    ),
+                  )
+                : tile(
+                    "${v['listingTitle'] ?? v['material']}  ·  ${v['kg']} kg",
+                    "${v['name']} • ${v['location']}\n₹${v['price']}/kg  ${v['description'] ?? ''}\n${[if (v['listingTitle'] != null) v['material'], v['probableSubtype'], v['visibleCondition'], ...?(v['suggestedRecoveryMethods'] as List?)].whereType<String>().where((s) => s.isNotEmpty).join(' · ')}${logistics(v).isEmpty ? '' : '\n${logistics(v)}'}",
+                    image: v['image'],
+                    button: Wrap(
+                      spacing: 8,
+                      children: [
+                        cityButton(v),
+                        if (mine(v) && v['round'] == null) management(v, key),
+                        if (supply &&
+                            !mine(v) &&
+                            (buyer || demo) &&
+                            !offers.any(
+                              (o) =>
+                                  mine(o) &&
+                                  o['supplyId'] == v['id'] &&
+                                  [
+                                    'Pending',
+                                    'Countered',
+                                    'Shortlisted',
+                                  ].contains(o['status']),
+                            ))
+                          OutlinedButton(
+                            onPressed: () => transact('bid', v),
+                            child: const Text('Make offer'),
+                          ),
+                        if (!supply)
+                          TextButton.icon(
+                            icon: const Icon(Icons.hub_outlined),
+                            onPressed: () => match(v),
+                            label: const Text('Match suppliers'),
+                          ),
+                      ],
+                    ),
+                  ),
+        ]),
       ],
       action: demo || supply || (trip ? carrier : buyer)
           ? FilledButton.icon(
@@ -689,14 +967,45 @@ class _ExchangeState extends State<Exchange> {
     );
   }
 
+  Widget cityButton(J v) => TextButton.icon(
+    icon: const Icon(Icons.map_outlined),
+    label: const Text('City map'),
+    onPressed: () => openCity(v['location']),
+  );
   Widget home() {
     final orders = state['orders'] as List;
     final done = orders.where((x) => x['status'] == 'Delivered');
-    final kg = done.fold<int>(0, (n, x) => n + (x['kg'] as int));
+    int handled(J order) {
+      if (mine(order) || order['carrier'] == user['id']) return order['kg'];
+      return (order['parts'] as List)
+          .where((p) => mine(p))
+          .fold<int>(0, (n, p) => n + (p['kg'] as int));
+    }
+
+    final kg = done.fold<int>(0, (n, x) => n + handled(x));
     final savings = done.fold<int>(
       0,
       (n, x) => n + (x['solo'] as int) - (x['cost'] as int),
     );
+    final byMaterial = <String, int>{};
+    int solo = 0, actual = 0;
+    for (final o in done) {
+      byMaterial[o['material']] = (byMaterial[o['material']] ?? 0) + handled(o);
+      solo += o['solo'] as int;
+      actual += o['cost'] as int;
+    }
+    final replay =
+        demo &&
+        done.any((o) => o['material'] == 'PET' && o['demandId'] != null) &&
+        !(state['demands'] as List).any(
+          (d) => d['name'] == 'DEMO • River Polymers',
+        ) &&
+        !orders.any(
+          (o) =>
+              o['material'] == 'PET' &&
+              o['demandId'] != null &&
+              o['status'] != 'Delivered',
+        );
     return LoopShell(
       actions: [
         if (state['host'] == true && !demo)
@@ -705,7 +1014,7 @@ class _ExchangeState extends State<Exchange> {
               final next = !live;
               state = await send('snapshot', {'live': next});
               live = next;
-              filter = 'All';
+              resetFilters();
             }),
             child: Text(live ? 'Judging' : 'Live'),
           ),
@@ -717,7 +1026,7 @@ class _ExchangeState extends State<Exchange> {
                 'demo': target,
               });
               demo = target;
-              filter = 'All';
+              resetFilters();
               state = data;
             }),
             child: Text(demo ? 'Exit demo' : 'PET demo'),
@@ -729,15 +1038,18 @@ class _ExchangeState extends State<Exchange> {
         ),
         PopupMenuButton<String>(
           tooltip: 'Profile',
-          onSelected: (x) => run(() async {
-            await send('logout');
-            state = {};
-            token = '';
-            demo = false;
-            register = false;
-            live = false;
-            filter = 'All';
-          }),
+          icon: const Icon(Icons.account_circle_outlined),
+          onSelected: (x) => x == 'profile'
+              ? transact('profile', user)
+              : run(() async {
+                  await send('logout');
+                  state = {};
+                  token = '';
+                  demo = false;
+                  register = false;
+                  live = false;
+                  resetFilters();
+                }),
           itemBuilder: (_) => [
             PopupMenuItem(
               enabled: false,
@@ -745,6 +1057,11 @@ class _ExchangeState extends State<Exchange> {
                 "${user['name']}\n${user['role']} · ${user['location']}",
               ),
             ),
+            if (state['locked'] != true)
+              const PopupMenuItem(
+                value: 'profile',
+                child: Text('Edit profile'),
+              ),
             const PopupMenuItem(value: 'out', child: Text('Sign out')),
           ],
         ),
@@ -772,21 +1089,24 @@ class _ExchangeState extends State<Exchange> {
           'Transport quotes by destination, remaining capacity and estimated detour.',
         ),
         page('Orders', 'Confirm pickup as carrier, then delivery as buyer.', [
+          if (replay)
+            FilledButton.icon(
+              onPressed: () => transact('replay', {}),
+              icon: const Icon(Icons.replay),
+              label: const Text('Repeat PET demo'),
+            ),
           if (orders.isEmpty)
             tile('No orders yet', 'Choose a full match under Demand.'),
           for (final o in orders.reversed)
             tile(
               "#${o['id']} · ${o['status']}",
-              "${o['material']} · ${o['kg']} kg → ${o['location']}\n${o['trip']} · ₹${o['cost']}",
-              button:
-                  o['status'] == 'Accepted' &&
-                      (o['carrier'] == user['id'] || judging && carrier)
+              "${o['material']} · ${o['kg']} kg → ${o['location']}\n${o['trip']} · ₹${o['cost']}${o['score'] == null ? '' : ' · ${o['score']}/100'}\n${(o['parts'] as List).map((p) => "${p['name']}: ${p['kg']} kg${(p['hub'] ?? '') == '' ? '' : ' at ${p['hub']}'}").join(' • ')}",
+              button: o['status'] == 'Accepted' && o['carrier'] == user['id']
                   ? TextButton(
                       onPressed: () => update('pickup', {'orderId': o['id']}),
                       child: const Text('Confirm pickup'),
                     )
-                  : o['status'] == 'Collected' &&
-                        (o['owner'] == user['id'] || judging && buyer)
+                  : o['status'] == 'Collected' && o['owner'] == user['id']
                   ? TextButton(
                       onPressed: () => update('deliver', {'orderId': o['id']}),
                       child: const Text('Confirm delivery'),
@@ -796,15 +1116,36 @@ class _ExchangeState extends State<Exchange> {
         ]),
         page(
           'Impact',
-          judging
+          judging || demo
               ? 'Simulated orders only. These are not real environmental achievements.'
               : 'Only confirmed deliveries count. Savings compare quotes with an illustrative ₹180 per separate pickup.',
           [
+            if (replay)
+              FilledButton.icon(
+                onPressed: () => transact('replay', {}),
+                icon: const Icon(Icons.replay),
+                label: const Text('Repeat PET demo'),
+              ),
             tile(
               '$kg kg delivered',
-              '${done.length} completed orders · ₹$savings estimated transport savings',
+              '${done.length} completed orders · order-wide ₹${savings.abs()} ${savings < 0 ? 'above separate pickup estimates' : 'estimated transport savings'}',
               icon: Icons.eco,
             ),
+            if (state['communityKg'] != null)
+              tile(
+                'Community deliveries',
+                "${state['communityKg']} kg delivered across the marketplace",
+                icon: Icons.groups_outlined,
+              ),
+            if (done.isNotEmpty) ...[
+              ...responsiveRows([
+                chart('Delivered weight by material', byMaterial, share: true),
+                chart('Estimated transport costs', {
+                  'Separate pickups': solo,
+                  'Booked transport': actual,
+                }, unit: '₹'),
+              ]),
+            ],
             for (final o in done)
               tile(
                 "Material passport #${o['id']}",

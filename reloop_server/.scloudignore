@@ -35,6 +35,8 @@ config/test.yaml
 # Opting out of ignoring generated files.
 !lib/src/generated/**
 
+tool/
+test/
 # Opting out of ignoring web files.
 !web/**
 

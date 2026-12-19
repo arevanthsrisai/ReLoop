@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+const mint = Color(0xffd5f7c5);
 const forest = Color(0xff104e3c);
 ThemeData loopTheme() => ThemeData(
   useMaterial3: true,
@@ -8,7 +9,15 @@ ThemeData loopTheme() => ThemeData(
     primary: forest,
     surface: Colors.white,
   ),
-  scaffoldBackgroundColor: const Color(0xfff7f8f4),
+  scaffoldBackgroundColor: const Color(0xfff6f9f4),
+  dialogTheme: const DialogThemeData(
+    backgroundColor: Colors.white,
+    insetPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 20),
+  ),
+  textSelectionTheme: const TextSelectionThemeData(
+    cursorColor: forest,
+    selectionColor: mint,
+  ),
   cardTheme: CardThemeData(
     elevation: 0,
     color: Colors.white,
@@ -68,21 +77,39 @@ class _LoopShellState extends State<LoopShell> {
     final wide = MediaQuery.sizeOf(context).width >= 860;
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: Colors.white,
-        foregroundColor: forest,
+        backgroundColor: forest,
+        foregroundColor: Colors.white,
+        actionsIconTheme: const IconThemeData(color: Colors.white),
+        actionsPadding: const EdgeInsets.only(right: 4),
         titleSpacing: 20,
-        title: const Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.all_inclusive, size: 34),
-            SizedBox(width: 8),
-            Text(
-              'ReLoop',
-              style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: -1),
-            ),
-          ],
+        title: const FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.all_inclusive, size: 34),
+              SizedBox(width: 8),
+              Text(
+                'ReLoop',
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -1,
+                ),
+              ),
+            ],
+          ),
         ),
-        actions: widget.actions,
+        actions: [
+          TextButtonTheme(
+            data: TextButtonThemeData(
+              style: TextButton.styleFrom(foregroundColor: mint),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: widget.actions,
+            ),
+          ),
+        ],
       ),
       body: SafeArea(
         child: Row(
@@ -91,7 +118,7 @@ class _LoopShellState extends State<LoopShell> {
               SizedBox(
                 width: 206,
                 child: Material(
-                  color: Colors.white,
+                  color: const Color(0xffedf5eb),
                   child: ListView(
                     padding: const EdgeInsets.all(14),
                     children: [
@@ -112,7 +139,7 @@ class _LoopShellState extends State<LoopShell> {
                           leading: Icon(icons[i]),
                           title: Text(tabs[i]),
                           selected: index == i,
-                          selectedTileColor: const Color(0xffe5f4dd),
+                          selectedTileColor: const Color(0xffcdebc2),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(8),
                           ),
