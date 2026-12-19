@@ -373,4 +373,50 @@ extension _Discover on _ExchangeState {
       'Offer safe, intact parts for repair. Keep sharp scraps separate.',
     _ => 'Check labels and contamination first. Never use chemical containers for food. Ask a recycler about uncertain materials.',
   };
+
+  static const _areaCoords = <String, (double, double)>{
+    'kukatpally': (17.4849, 78.4138),
+    'jeedimetla': (17.5150, 78.4580),
+    'balanagar': (17.4694, 78.4480),
+    'miyapur': (17.4968, 78.3614),
+    'uppal': (17.4018, 78.5602),
+    'nacharam': (17.4328, 78.5522),
+    'gachibowli': (17.4401, 78.3489),
+    'lb nagar': (17.3457, 78.5522),
+    'secunderabad': (17.4399, 78.4983),
+    'kondapur': (17.4622, 78.3568),
+    'begumpet': (17.4447, 78.4664),
+    'kompally': (17.5356, 78.4856),
+    'malkajgiri': (17.4508, 78.5260),
+    'tarnaka': (17.4281, 78.5326),
+    'moosapet': (17.4682, 78.4265),
+    'hyderabad': (17.3850, 78.4867),
+    'amaravati': (16.5131, 80.5165),
+  };
+
+  double? distanceKm(String? a, String? b) {
+    final sa = (a ?? '').trim().toLowerCase();
+    final sb = (b ?? '').trim().toLowerCase();
+    if (sa.isEmpty || sb.isEmpty) return null;
+    if (sa == sb) return 1.0;
+    (double, double)? lookup(String s) {
+      for (final e in _areaCoords.entries) {
+        if (s.contains(e.key)) return e.value;
+      }
+      return null;
+    }
+    final ca = lookup(sa), cb = lookup(sb);
+    if (ca == null || cb == null) return null;
+    const r = 6371.0;
+    final dLat = (cb.$1 - ca.$1) * math.pi / 180;
+    final dLon = (cb.$2 - ca.$2) * math.pi / 180;
+    final h =
+        math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(ca.$1 * math.pi / 180) *
+            math.cos(cb.$1 * math.pi / 180) *
+            math.sin(dLon / 2) *
+            math.sin(dLon / 2);
+    final km = 2 * r * math.asin(math.sqrt(h));
+    return double.parse((km < 1.0 ? 1.0 : km).toStringAsFixed(1));
+  }
 }

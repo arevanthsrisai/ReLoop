@@ -207,4 +207,126 @@ void main() {
       expect(act(h, 'snapshot')['user'], isNot(contains('session')));
     },
   );
+  test(
+    'priceGuide, buyer matching, bidirectional proposals and personal impact work end-to-end',
+    () {
+      final s = initial();
+      J runAs(String token, String action, [J p = const {}]) =>
+          apply(s, action, {'token': token, ...p});
+      runAs('', 'register', {
+        'email': 'ind@example.invalid',
+        'password': 'password1',
+        'role': 'Household',
+        'location': 'Kukatpally, Hyderabad',
+        'name': 'Ananya',
+      });
+      final ind = runAs('', 'login', {
+        'email': 'ind@example.invalid',
+        'password': 'password1',
+      })['token'];
+      runAs('', 'register', {
+        'email': 'buyer@example.invalid',
+        'password': 'password1',
+        'role': 'Industry',
+        'location': 'Balanagar, Hyderabad',
+        'name': 'Deccan Works',
+      });
+      final buyer = runAs('', 'login', {
+        'email': 'buyer@example.invalid',
+        'password': 'password1',
+      })['token'];
+
+      // Insufficient data initially
+      final emptyGuide = runAs(ind, 'priceGuide', {'material': 'Plastics'});
+      expect(emptyGuide['sufficient'], false);
+
+      // Buyer posts demand; another supply exists -> priceGuide becomes sufficient
+      final d = runAs(buyer, 'demand', {
+        'material': 'Plastics',
+        'kg': 30,
+        'price': 28,
+        'location': 'Balanagar, Hyderabad',
+      })['demands'].single;
+      runAs(buyer, 'supply', {
+        'material': 'Plastics',
+        'kg': 15,
+        'price': 22,
+        'location': 'Jeedimetla, Hyderabad',
+      });
+      final guide = runAs(ind, 'priceGuide', {'material': 'Plastics'});
+      expect(guide['sufficient'], true);
+      expect(guide['minPrice'], 22);
+      expect(guide['maxPrice'], 28);
+      expect(guide['isDemoData'], false);
+
+      // Individual posts 20 kg Plastics -> immediately receives buyerMatches (partial match)
+      final created = runAs(ind, 'supply', {
+        'material': 'Plastics',
+        'kg': 20,
+        'price': 24,
+        'location': 'Kukatpally, Hyderabad',
+      });
+      final matches = created['buyerMatches'] as List;
+      expect(matches.length, 1);
+      expect(matches.single['buyerName'], 'Deccan Works');
+      expect(matches.single['bookableKg'], 20);
+      expect(matches.single['matchType'], 'Full');
+      expect(matches.single['transportKnown'], false);
+      expect(matches.single['netEarnings'], isNull);
+      expect(matches.single['distanceKm'], greaterThan(0));
+
+      // Individual sends selling proposal -> Buyer counters -> Individual accepts
+      final offer = runAs(ind, 'proposeSale', {
+        'demandId': d['id'],
+        'supplyId': created['createdSupply']['id'],
+        'kg': 20,
+        'price': 26,
+        'deliveryMethod': 'Buyer pickup',
+        'cost': 0,
+      })['offers'].single;
+      expect(offer['direction'], 'sell');
+      expect(offer['awaitingParty'], d['owner']);
+
+      final countered = runAs(buyer, 'counter', {
+        'offerId': offer['id'],
+        'price': 25,
+      })['offers'].single;
+      expect(countered['status'], 'Countered');
+      expect(countered['awaitingParty'], created['user']['id']);
+
+      // Pending order does not count in personal impact yet
+      final agreed = runAs(ind, 'agree', {'offerId': offer['id']});
+      final ord = agreed['orders'].single;
+      expect(ord['status'], 'Accepted');
+      expect(agreed['personal']['completedTransactions'], 0);
+      expect(agreed['personal']['salesEarnings'], 0);
+
+      // Complete pickup, delivery, and recovery using secure handoff codes
+      final issued1 = runAs(ind, 'issueCode', {
+        'orderId': ord['id'],
+        'stage': 'pickup',
+      })['orders'].single;
+      runAs(buyer, 'pickup', {
+        'orderId': ord['id'],
+        'code': issued1['handoffCode'],
+      });
+      final issued2 = runAs(buyer, 'issueCode', {
+        'orderId': ord['id'],
+        'stage': 'deliver',
+      })['orders'].single;
+      runAs(buyer, 'deliver', {
+        'orderId': ord['id'],
+        'code': issued2['handoffCode'],
+      });
+      final beforeRecover = runAs(ind, 'snapshot');
+      expect(beforeRecover['personal']['completedSales'], 1);
+      expect(beforeRecover['personal']['salesEarnings'], 500);
+      expect(beforeRecover['personal']['soldKg'], 20);
+      expect(beforeRecover['personal']['recoveredKg'], 0);
+
+      runAs(buyer, 'recover', {'orderId': ord['id'], 'method': 'Recycle'});
+      final afterRecover = runAs(ind, 'snapshot');
+      expect(afterRecover['personal']['recoveredKg'], 20);
+    },
+  );
 }

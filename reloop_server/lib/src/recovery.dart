@@ -18,6 +18,69 @@ String _choice(J data, String key, List<String> choices, String fallback) {
 int _grade(J v) => _grades.indexOf(v['quality'] ?? 'Mixed');
 String _place(J x) => (x['location'] as String).trim().toLowerCase();
 bool _near(J x, J d) => _place(x) == _place(d);
+
+String _categoryOf(dynamic material) =>
+    const {
+      'PET': 'Plastics',
+      'HDPE': 'Plastics',
+      'Plastic': 'Plastics',
+      'Paper': 'Paper & Cardboard',
+      'Cardboard': 'Paper & Cardboard',
+      'Metal': 'Metals',
+      'Steel': 'Metals',
+      'Aluminium': 'Metals',
+      'Reusable': 'Need Repairs',
+      'Reusable Goods': 'Need Repairs',
+      'Wood': 'Wood Waste',
+      'Other': 'Miscellaneous',
+    }[material] ??
+    (materials.contains(material) ? material as String : 'Miscellaneous');
+
+const _areaCoords = <String, (double, double)>{
+  'kukatpally': (17.4849, 78.4138),
+  'jeedimetla': (17.5150, 78.4580),
+  'balanagar': (17.4694, 78.4480),
+  'miyapur': (17.4968, 78.3614),
+  'uppal': (17.4018, 78.5602),
+  'nacharam': (17.4328, 78.5522),
+  'gachibowli': (17.4401, 78.3489),
+  'lb nagar': (17.3457, 78.5522),
+  'secunderabad': (17.4399, 78.4983),
+  'kondapur': (17.4622, 78.3568),
+  'begumpet': (17.4447, 78.4664),
+  'kompally': (17.5356, 78.4856),
+  'malkajgiri': (17.4508, 78.5260),
+  'tarnaka': (17.4281, 78.5326),
+  'moosapet': (17.4682, 78.4265),
+  'hyderabad': (17.3850, 78.4867),
+  'amaravati': (16.5131, 80.5165),
+};
+
+(double, double)? _coords(String location) {
+  final lower = location.trim().toLowerCase();
+  for (final entry in _areaCoords.entries) {
+    if (lower.contains(entry.key)) return entry.value;
+  }
+  return null;
+}
+
+double? _distanceKm(String a, String b) {
+  if (a.trim().isEmpty || b.trim().isEmpty) return null;
+  if (a.trim().toLowerCase() == b.trim().toLowerCase()) return 1.0;
+  final ca = _coords(a), cb = _coords(b);
+  if (ca == null || cb == null) return null;
+  const r = 6371.0;
+  final dLat = (cb.$1 - ca.$1) * pi / 180;
+  final dLon = (cb.$2 - ca.$2) * pi / 180;
+  final h =
+      sin(dLat / 2) * sin(dLat / 2) +
+      cos(ca.$1 * pi / 180) *
+          cos(cb.$1 * pi / 180) *
+          sin(dLon / 2) *
+          sin(dLon / 2);
+  final km = 2 * r * asin(sqrt(h));
+  return double.parse((km < 1.0 ? 1.0 : km).toStringAsFixed(1));
+}
 String _route(J lot) {
   final kind = lot['material'];
   if (['Reusable', 'Wood', 'Textiles'].contains(kind))
@@ -76,8 +139,16 @@ J _metrics(List orders, int uid) {
       freight = 0,
       earnings = 0,
       handling = 0,
-      proceeds = 0;
-  double carbon = 0;
+      proceeds = 0,
+      personalSpend = 0,
+      personalSoldKg = 0,
+      personalPurchasedKg = 0,
+      personalCompletedSales = 0,
+      personalCompletedPurchases = 0,
+      personalRecoveredKg = 0;
+  double carbon = 0, personalCo2 = 0;
+  final personalSoldByMaterial = <String, int>{};
+  final personalPurchasedByMaterial = <String, int>{};
   for (final J o in orders) {
     if (['Collected', 'Delivered', 'Rejected'].contains(o['status']))
       collected +=
@@ -92,13 +163,31 @@ J _metrics(List orders, int uid) {
     baseline += o['solo'] as int;
     freight += o['cost'] as int;
     members.addAll([o['owner'], o['carrier']]);
-    if (o['carrier'] == uid && o['tripId'] != -1) earnings += o['cost'] as int;
+    if (o['carrier'] == uid && (o['tripId'] ?? -1) > 0)
+      earnings += o['cost'] as int;
+    final isBuyer = o['owner'] == uid || o['buyerId'] == uid;
+    if (isBuyer) {
+      personalCompletedPurchases++;
+      personalPurchasedKg += kg;
+      personalSpend += _value(o) + (o['cost'] as int? ?? 0);
+      final mat = _categoryOf(o['material']);
+      personalPurchasedByMaterial[mat] =
+          (personalPurchasedByMaterial[mat] ?? 0) + kg;
+    }
+    var soldInOrder = false;
     for (final p in o['parts']) {
       members.add(p['owner']);
-      if (p['owner'] == uid) handling += (p['handlingShare'] ?? 0) as int;
-      if (p['owner'] == uid)
-        proceeds += (p['kg'] as int) * ((p['price'] ?? 0) as int);
+      if (p['owner'] == uid) {
+        soldInOrder = true;
+        final pkg = p['kg'] as int;
+        handling += (p['handlingShare'] ?? 0) as int;
+        proceeds += pkg * ((p['price'] ?? 0) as int);
+        personalSoldKg += pkg;
+        final mat = _categoryOf(o['material']);
+        personalSoldByMaterial[mat] = (personalSoldByMaterial[mat] ?? 0) + pkg;
+      }
     }
+    if (soldInOrder) personalCompletedSales++;
     final method = o['method'];
     if (!counts.containsKey(method) || o['recoveredAt'] == null) continue;
     counts[method] = counts[method]! + kg;
@@ -110,6 +199,10 @@ J _metrics(List orders, int uid) {
       covered += kg;
       carbon += estimate;
     }
+    if (isBuyer || soldInOrder) {
+      personalRecoveredKg += kg;
+      if (estimate != null) personalCo2 += estimate;
+    }
   }
   return {
     'communityKg': delivered,
@@ -117,6 +210,20 @@ J _metrics(List orders, int uid) {
     'proceeds': proceeds,
     'handling': handling,
     'netProceeds': proceeds - handling,
+    'personal': {
+      'salesEarnings': proceeds - handling,
+      'purchaseSpend': personalSpend,
+      'completedSales': personalCompletedSales,
+      'completedPurchases': personalCompletedPurchases,
+      'completedTransactions':
+          personalCompletedSales + personalCompletedPurchases,
+      'soldKg': personalSoldKg,
+      'purchasedKg': personalPurchasedKg,
+      'recoveredKg': personalRecoveredKg,
+      'co2Kg': double.parse(personalCo2.toStringAsFixed(2)),
+      'soldByMaterial': personalSoldByMaterial,
+      'purchasedByMaterial': personalPurchasedByMaterial,
+    },
     'impact': {
       'recoveredKg': recovered,
       'collectedKg': collected,
@@ -145,6 +252,9 @@ List<String> _notices(List orders, List offers, int uid) => [
         o['parts'].any((p) => p['owner'] == uid || p['hubOwner'] == uid))
       "#${o['id']} · ${o['kg']} kg ${o['material']} · ${o['method'] ?? o['status']}${o['owner'] == uid && o['status'] == 'Delivered' && o['method'] == null ? ' — confirm recovery' : ''}",
   for (final o in offers.reversed)
-    if (o['owner'] == uid || o['seller'] == uid)
-      "Bid #${o['id']} · ${o['kg']} kg at ₹${o['price']}/kg · ${o['status']}",
+    if (o['owner'] == uid ||
+        o['seller'] == uid ||
+        o['buyerId'] == uid ||
+        o['sellerId'] == uid)
+      "${o['direction'] == 'sell' ? 'Sale proposal' : 'Purchase proposal'} #${o['id']} · ${o['kg']} kg ${o['material'] ?? ''} at ₹${o['price']}/kg · ${o['status']}${o['awaitingParty'] == uid && ['Pending', 'Countered', 'Shortlisted'].contains(o['status']) ? ' — your response needed' : ''}",
 ];

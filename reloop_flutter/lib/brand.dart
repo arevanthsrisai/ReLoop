@@ -69,23 +69,27 @@ class LoopShell extends StatefulWidget {
     required this.pages,
     this.actions = const [],
     this.initialIndex = 0,
-  }) : assert(pages.length == 5);
-  final List<Widget> pages, actions;
-  final int initialIndex;
-  @override
-  State<LoopShell> createState() => LoopShellState();
-}
-
-class LoopShellState extends State<LoopShell> {
-  late int index = widget.initialIndex;
-  static const tabs = ['Supply', 'Demand', 'Trips', 'Orders', 'Impact'];
-  static const icons = [
+    this.tabs = defaultTabs,
+    this.icons = defaultIcons,
+  }) : assert(pages.length == tabs.length && tabs.length == icons.length);
+  static const defaultTabs = ['Supply', 'Demand', 'Trips', 'Orders', 'Impact'];
+  static const defaultIcons = [
     Icons.storefront,
     Icons.inventory_2_outlined,
     Icons.local_shipping_outlined,
     Icons.receipt_long,
     Icons.eco_outlined,
   ];
+  final List<Widget> pages, actions;
+  final List<String> tabs;
+  final List<IconData> icons;
+  final int initialIndex;
+  @override
+  State<LoopShell> createState() => LoopShellState();
+}
+
+class LoopShellState extends State<LoopShell> {
+  late int index = widget.initialIndex.clamp(0, widget.pages.length - 1);
   final shortcutFocus = FocusNode(skipTraversal: true);
   @override
   void dispose() {
@@ -94,12 +98,16 @@ class LoopShellState extends State<LoopShell> {
   }
 
   void select(int i) {
+    if (i < 0 || i >= widget.pages.length) return;
     shortcutFocus.requestFocus();
     setState(() => index = i);
   }
 
   @override
   Widget build(BuildContext context) {
+    final tabs = widget.tabs;
+    final icons = widget.icons;
+    final safeIndex = index.clamp(0, widget.pages.length - 1);
     final wide = MediaQuery.sizeOf(context).width >= 860;
     const digits = [
       LogicalKeyboardKey.digit1,
@@ -110,7 +118,7 @@ class LoopShellState extends State<LoopShell> {
     ];
     return CallbackShortcuts(
       bindings: {
-        for (var i = 0; i < tabs.length; i++)
+        for (var i = 0; i < tabs.length && i < digits.length; i++)
           SingleActivator(digits[i], alt: true): () => select(i),
       },
       child: Focus(
@@ -185,11 +193,11 @@ class LoopShellState extends State<LoopShell> {
                               ),
                             ),
                           ),
-                          for (int i = 0; i < 5; i++)
+                          for (int i = 0; i < tabs.length; i++)
                             ListTile(
                               leading: Icon(icons[i]),
                               title: Text(tabs[i]),
-                              selected: index == i,
+                              selected: safeIndex == i,
                               selectedTileColor: const Color(0xffcdebc2),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(8),
@@ -202,11 +210,11 @@ class LoopShellState extends State<LoopShell> {
                   ),
                 Expanded(
                   child: IndexedStack(
-                    index: index,
+                    index: safeIndex,
                     sizing: StackFit.expand,
                     children: [
                       for (final (i, page) in widget.pages.indexed)
-                        ExcludeFocus(excluding: i != index, child: page),
+                        ExcludeFocus(excluding: i != safeIndex, child: page),
                     ],
                   ),
                 ),
@@ -216,10 +224,10 @@ class LoopShellState extends State<LoopShell> {
           bottomNavigationBar: wide
               ? null
               : NavigationBar(
-                  selectedIndex: index,
+                  selectedIndex: safeIndex,
                   onDestinationSelected: select,
                   destinations: [
-                    for (int i = 0; i < 5; i++)
+                    for (int i = 0; i < tabs.length; i++)
                       NavigationDestination(
                         tooltip: '${tabs[i]} · Alt + ${i + 1}',
                         icon: Icon(icons[i]),

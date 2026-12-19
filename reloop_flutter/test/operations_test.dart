@@ -41,10 +41,14 @@ void main() {
   }
 
   Future<void> showOrder(WidgetTester t, J o, {J data = const {}}) async {
-    await start(t, {
-      'orders': [o],
-      ...data,
-    });
+    await start(
+      t,
+      {
+        'orders': [o],
+        ...data,
+      },
+      role: 'Industry',
+    );
     await tapLabel(t, 'Orders');
   }
 
@@ -444,18 +448,22 @@ void main() {
   testWidgets('Canceled, expired and disputed orders cannot be acted on', (
     t,
   ) async {
-    await start(t, {
-      'orders': [
-        for (final state in ['Cancelled', 'Expired', 'Disputed', 'Rejected'])
-          {
-            ...secure,
-            'status': state,
-            'owner': 1,
-            'carrier': 1,
-            'handoffCode': '019788',
-          },
-      ],
-    });
+    await start(
+      t,
+      {
+        'orders': [
+          for (final state in ['Cancelled', 'Expired', 'Disputed', 'Rejected'])
+            {
+              ...secure,
+              'status': state,
+              'owner': 1,
+              'carrier': 1,
+              'handoffCode': '019788',
+            },
+        ],
+      },
+      role: 'Industry',
+    );
     await tapLabel(t, 'Orders');
     for (final label in [
       '019788',

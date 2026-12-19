@@ -116,7 +116,12 @@ void main() {
       expect(calls.last.$1, 'bid');
       expect(calls.last.$2['cost'], 66);
       await tap('Demand');
-      await tap('Match suppliers');
+      await t.drag(
+        find.byKey(const PageStorageKey('Demand')),
+        const Offset(0, -240),
+      );
+      await t.pumpAndSettle();
+      await tapLabel(t, 'Match suppliers');
       await t.enterText(find.byType(TextField).last, '75');
       await tap('Book pickup');
       expect(calls.last.$1, 'accept');

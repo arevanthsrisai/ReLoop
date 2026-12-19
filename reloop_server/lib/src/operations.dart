@@ -85,7 +85,7 @@ void _release(J s, J o) {
   }
 
   for (final J part in o['parts']) {
-    restore('supplies', part['id'], part['kg']);
+    if ((part['id'] ?? 0) > 0) restore('supplies', part['id'], part['kg']);
   }
   if (o['demandId'] != null) restore('demands', o['demandId'], o['kg']);
   if ((o['tripId'] ?? 0) > 0) restore('trips', o['tripId'], o['kg']);

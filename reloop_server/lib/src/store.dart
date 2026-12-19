@@ -28,7 +28,10 @@ int _scopeFor(J user, J p, J meta) {
 Future<J> _marketRows(String action, J p) => pool.runTx((tx) async {
   final auth = action == 'login' || action == 'register';
   final readonly =
-      action == 'match' || action == 'snapshot' && p['cityDemo'] != true;
+      action == 'match' ||
+      action == 'matchBuyers' ||
+      action == 'priceGuide' ||
+      action == 'snapshot' && p['cityDemo'] != true;
   final account = auth
       ? text(p, 'email').toLowerCase()
       : hash(text(p, 'token'));

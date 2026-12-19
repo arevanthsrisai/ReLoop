@@ -141,7 +141,10 @@ Future<String> exchangeMarket(
         )).first.first ==
         true;
     if (rowsActive) return jsonEncode(await _marketRows(action, p));
-    if (action == 'match' || action == 'snapshot' && p['cityDemo'] != true) {
+    if (action == 'match' ||
+        action == 'matchBuyers' ||
+        action == 'priceGuide' ||
+        action == 'snapshot' && p['cityDemo'] != true) {
       final row = await pool.execute(
         'SELECT data::text FROM loop_state WHERE id=1',
       );
@@ -458,26 +461,45 @@ J apply(J s, String action, J p) {
   final custody = operate(s, action, p, scope, uid, demo, now);
   // A carrier claim, like an agreed offer, has no demand or trip to restore.
   void reservePickup(J x, {J? offer}) {
-    final buyer = offer == null ? uid : offer['owner'];
+    final buyer = offer == null ? uid : (offer['buyerId'] ?? offer['owner']);
+    final seller = x['owner'];
     final kg = offer == null ? x['kg'] : offer['kg'];
     x['kg'] -= kg;
     invalidate(x['id']);
+    final deliveryMethod = offer?['deliveryMethod'] ?? 'Buyer pickup';
+    final tripId = offer?['tripId'] as int? ?? -1;
+    J? trip;
+    if (tripId > 0) {
+      trip = getRow('trips', tripId);
+      if (trip['capacity'] < kg) reject('Selected collector lacks capacity');
+      trip['capacity'] -= kg;
+    }
+    final carrier = switch (deliveryMethod) {
+      'Seller delivery' => seller,
+      'Collector' when trip != null => trip['owner'],
+      _ => buyer,
+    };
     add('orders', {
       'owner': buyer,
       'buyerId': buyer,
-      'carrier': buyer,
+      'sellerId': seller,
+      'carrier': carrier,
       if (offer != null) ...{
-        'name': offer['name'],
-        'location': offer['location'],
+        'name': offer['buyerName'] ?? offer['name'],
+        'location': offer['location'] ?? x['location'],
         'offerId': offer['id'],
+        if (offer['demandId'] != null) 'demandId': offer['demandId'],
       },
       'acceptedAt': now.toIso8601String(),
       'plannedMethod': _route(x),
-      'trip': 'Buyer pickup',
-      'tripId': -1,
+      'deliveryMethod': deliveryMethod,
+      'trip': trip != null ? 'Collector · ${trip['name']}' : deliveryMethod,
+      'tripId': trip != null ? trip['id'] : (deliveryMethod == 'Seller delivery' ? -2 : -1),
       'material': x['material'],
       'kg': kg,
-      'cost': offer == null ? 0 : offer['cost'] ?? 180,
+      'cost': offer == null
+          ? 0
+          : (trip != null ? trip['cost'] : (offer['cost'] ?? 180)),
       'solo': 180,
       'status': 'Accepted',
       if (!demo && !judging) 'secureHandoff': true,
@@ -495,6 +517,72 @@ J apply(J s, String action, J p) {
           'intent': x['intent'] ?? 'Sell',
           'quality': x['quality'] ?? 'Mixed',
           'condition': x['visibleCondition'] ?? 'Not assessed',
+        },
+      ],
+    });
+  }
+
+  void reserveSaleOffer(J o, J d) {
+    final buyer = o['buyerId'] ?? d['owner'];
+    final seller = o['sellerId'] ?? o['owner'];
+    final kg = o['kg'] as int;
+    if (d['kg'] < kg) reject('Demand no longer needs that quantity');
+    J? x;
+    if (o['supplyId'] != null) {
+      x = getRow('supplies', o['supplyId']);
+      if (x['owner'] != seller || x['kg'] < kg)
+        reject('Supply listing lacks available quantity');
+      x['kg'] -= kg;
+      invalidate(x['id']);
+    }
+    d['kg'] -= kg;
+    final deliveryMethod = o['deliveryMethod'] ?? 'Buyer pickup';
+    final tripId = o['tripId'] as int? ?? -1;
+    J? trip;
+    if (tripId > 0) {
+      trip = getRow('trips', tripId);
+      if (trip['capacity'] < kg) reject('Selected collector lacks capacity');
+      trip['capacity'] -= kg;
+    }
+    final carrier = switch (deliveryMethod) {
+      'Seller delivery' => seller,
+      'Collector' when trip != null => trip['owner'],
+      _ => buyer,
+    };
+    add('orders', {
+      'owner': buyer,
+      'buyerId': buyer,
+      'sellerId': seller,
+      'carrier': carrier,
+      'name': d['name'],
+      'location': d['location'],
+      'offerId': o['id'],
+      'demandId': d['id'],
+      'acceptedAt': now.toIso8601String(),
+      'plannedMethod': x != null ? _route(x) : 'Recycle',
+      'deliveryMethod': deliveryMethod,
+      'trip': trip != null ? 'Collector · ${trip['name']}' : deliveryMethod,
+      'tripId': trip != null ? trip['id'] : (deliveryMethod == 'Seller delivery' ? -2 : -1),
+      'material': o['material'] ?? d['material'],
+      'kg': kg,
+      'cost': trip != null ? trip['cost'] : (o['cost'] ?? 0),
+      'solo': 180,
+      'status': 'Accepted',
+      if (!demo && !judging) 'secureHandoff': true,
+      if (!demo)
+        'expiresAt': now.add(const Duration(hours: 24)).toIso8601String(),
+      'updated': now.toIso8601String(),
+      'parts': [
+        {
+          if (x != null) 'id': x['id'] else 'id': 0,
+          'owner': seller,
+          'name': o['sellerName'] ?? o['name'],
+          'location': x?['location'] ?? o['location'] ?? d['location'],
+          'kg': kg,
+          'price': o['price'],
+          'intent': x?['intent'] ?? 'Sell',
+          'quality': x?['quality'] ?? 'Sorted',
+          'condition': x?['visibleCondition'] ?? 'Not assessed',
         },
       ],
     });
@@ -521,46 +609,148 @@ J apply(J s, String action, J p) {
     if (x['hubId'] != null) reject('This lot is in a collection batch');
     if ((!city && x['owner'] == uid) || kg > x['kg'])
       reject('Choose available material from another supplier');
-    if (rows(
-      'offers',
-    ).any((o) => o['owner'] == uid && o['supplyId'] == x['id'] && active(o)))
+    if (rows('offers').any(
+      (o) =>
+          (o['buyerId'] ?? o['owner']) == uid &&
+          o['supplyId'] == x['id'] &&
+          active(o),
+    ))
       reject('Already bidding on this lot');
+    final deliveryMethod = _choice(
+      p,
+      'deliveryMethod',
+      const ['Buyer pickup', 'Seller delivery', 'Collector'],
+      'Buyer pickup',
+    );
+    final tripId = p['tripId'] is int ? p['tripId'] as int : -1;
+    if (deliveryMethod == 'Collector' && tripId <= 0)
+      reject('Select an available collector route');
+    if (deliveryMethod == 'Collector') {
+      final t = getRow('trips', tripId);
+      if (t['capacity'] < kg) reject('Selected collector lacks capacity');
+    }
     add('offers', {
+      'direction': 'buy',
+      'buyerId': uid,
+      'sellerId': x['owner'],
       'seller': x['owner'],
+      'buyerName': user['name'],
+      'sellerName': x['name'],
+      'awaitingParty': x['owner'],
       'supplyId': x['id'],
       'title': x['listingTitle'] ?? x['material'],
       'material': x['material'],
       'kg': kg,
       'price': _lotPrice(p, x['intent'] ?? 'Sell'),
-      'cost': _cost(p, 'cost', null),
+      'deliveryMethod': deliveryMethod,
+      if (tripId > 0) 'tripId': tripId,
+      'cost': _cost(p, 'cost', deliveryMethod == 'Buyer pickup' ? 0 : null),
+      'status': 'Pending',
+      'expiresAt': now.add(const Duration(days: 3)).toIso8601String(),
+    });
+  }
+  if (action == 'proposeSale') {
+    final d = getRow('demands', p['demandId']);
+    final kg = amount(p, 'kg');
+    if ((!city && d['owner'] == uid) || kg > d['kg'])
+      reject('Choose an active demand within required quantity');
+    J? x;
+    if (p['supplyId'] != null) {
+      x = getRow('supplies', p['supplyId']);
+      if (x['owner'] != uid || x['kg'] < kg || x['hubId'] != null)
+        reject('Select an available supply lot you own');
+    }
+    if (rows('offers').any(
+      (o) =>
+          o['sellerId'] == uid &&
+          o['demandId'] == d['id'] &&
+          o['supplyId'] == x?['id'] &&
+          active(o),
+    ))
+      reject('Already sent a proposal for this demand');
+    final deliveryMethod = _choice(
+      p,
+      'deliveryMethod',
+      const ['Buyer pickup', 'Seller delivery', 'Collector'],
+      'Buyer pickup',
+    );
+    final tripId = p['tripId'] is int ? p['tripId'] as int : -1;
+    if (deliveryMethod == 'Collector' && tripId <= 0)
+      reject('Select an available collector route');
+    if (deliveryMethod == 'Collector') {
+      final t = getRow('trips', tripId);
+      if (t['capacity'] < kg) reject('Selected collector lacks capacity');
+    }
+    add('offers', {
+      'direction': 'sell',
+      'buyerId': d['owner'],
+      'sellerId': uid,
+      'seller': uid,
+      'buyerName': d['name'],
+      'sellerName': user['name'],
+      'awaitingParty': d['owner'],
+      'demandId': d['id'],
+      if (x != null) 'supplyId': x['id'],
+      'title': x?['listingTitle'] ?? d['material'],
+      'material': x?['material'] ?? d['material'],
+      'kg': kg,
+      'price': _cost(p, 'price', d['price']),
+      'deliveryMethod': deliveryMethod,
+      if (tripId > 0) 'tripId': tripId,
+      'cost': _cost(p, 'cost', 0),
       'status': 'Pending',
       'expiresAt': now.add(const Duration(days: 3)).toIso8601String(),
     });
   }
   if (['agree', 'counter', 'decideOffer'].contains(action)) {
     final o = getRow('offers', p['offerId']);
-    final x = getRow('supplies', o['supplyId']);
-    final responding = o['status'] == 'Countered';
+    final isSell = o['direction'] == 'sell';
+    final buyerId = o['buyerId'] ?? o['owner'];
+    final sellerId = o['sellerId'] ?? o['seller'];
+    final awaiting =
+        o['awaitingParty'] ?? (o['status'] == 'Countered' ? buyerId : sellerId);
+    final J? x = o['supplyId'] != null ? getRow('supplies', o['supplyId']) : null;
+    final J? d = o['demandId'] != null ? getRow('demands', o['demandId']) : null;
     if (!active(o) ||
-        uid != o[responding ? 'owner' : 'seller'] ||
-        x['owner'] != o['seller'] ||
-        x['kg'] < o['kg'])
+        uid != awaiting ||
+        (x != null && (x['owner'] != sellerId || x['kg'] < o['kg'])) ||
+        (d != null && (d['owner'] != buyerId || d['kg'] < o['kg'])))
       reject('Offer unavailable');
     if (action == 'counter') {
-      if (responding) reject('Accept or decline this counteroffer');
-      final price = _lotPrice(p, x['intent'] ?? 'Sell');
+      final newKg = p['kg'] != null ? amount(p, 'kg') : o['kg'] as int;
+      if (x != null && newKg > x['kg']) reject('Exceeds available supply');
+      if (d != null && newKg > d['kg']) reject('Exceeds demand quantity');
+      final price = _lotPrice(p, x?['intent'] ?? 'Sell');
       o['initialPrice'] = o['price'];
       o['price'] = price;
+      o['kg'] = newKg;
+      if (p['deliveryMethod'] != null) {
+        o['deliveryMethod'] = _choice(
+          p,
+          'deliveryMethod',
+          const ['Buyer pickup', 'Seller delivery', 'Collector'],
+          o['deliveryMethod'] ?? 'Buyer pickup',
+        );
+      }
+      if (p['cost'] != null) o['cost'] = _cost(p, 'cost', 0);
+      o['awaitingParty'] = uid == buyerId ? sellerId : buyerId;
       o['status'] = 'Countered';
     } else if (action == 'decideOffer') {
-      if (p['shortlist'] is! bool || responding && p['shortlist'])
+      if (p['shortlist'] is! bool ||
+          (o['status'] == 'Countered' && p['shortlist']))
         reject('Choose a valid response');
       o['status'] = p['shortlist'] ? 'Shortlisted' : 'Declined';
     } else {
-      if (x['intent'] == 'Donate' && o['price'] != 0)
+      if (x != null && x['intent'] == 'Donate' && o['price'] != 0)
         reject('Donations must be free');
       o['status'] = 'Agreed';
-      reservePickup(x, offer: o);
+      if (isSell && d != null) {
+        reserveSaleOffer(o, d);
+      } else if (x != null) {
+        reservePickup(x, offer: o);
+      } else {
+        reject('Offer unavailable');
+      }
     }
   }
   if (action == 'logout') {
@@ -701,6 +891,153 @@ J apply(J s, String action, J p) {
       if (kind == 'supplies') invalidate(x['id']);
     }
   }
+  List<J> matchBuyersForSupply(J x) {
+    final xCat = _categoryOf(x['material']);
+    final xKg = x['kg'] as int;
+    final trips = rows('trips').where((t) => (t['capacity'] as int? ?? 0) > 0).toList();
+    final matches = <J>[];
+    for (final J d in rows('demands')) {
+      final dKg = d['kg'] as int? ?? 0;
+      if (dKg <= 0 || (!city && d['owner'] == uid)) continue;
+      if (_categoryOf(d['material']) != xCat) continue;
+      if (_grade(x) < _grades.indexOf(d['minQuality'] ?? 'Any')) continue;
+      if (d['localOnly'] == true && !_near(x, d)) continue;
+      final bookable = min(xKg, dKg);
+      if (bookable <= 0) continue;
+      final dist = _distanceKm(
+        (x['location'] ?? '').toString(),
+        (d['location'] ?? '').toString(),
+      );
+      final fittingTrips = trips
+          .where(
+            (t) =>
+                (t['capacity'] as int) >= bookable &&
+                (t['region'] == null ||
+                    d['region'] == null ||
+                    t['region'] == d['region']),
+          )
+          .toList()
+        ..sort((a, b) => (a['cost'] as int).compareTo(b['cost'] as int));
+      final bestTrip = fittingTrips.firstOrNull;
+      final int? transportCost = x['deliveryCost'] is int
+          ? x['deliveryCost'] as int
+          : (bestTrip != null ? bestTrip['cost'] as int : null);
+      final String transportMode = x['deliveryCost'] is int
+          ? 'Seller delivery'
+          : (bestTrip != null
+              ? 'Collector · ${bestTrip['name']}'
+              : 'Unknown transport');
+      final int offeredPrice = d['price'] as int? ?? 0;
+      final int grossValue = bookable * offeredPrice;
+      final int? netEarnings =
+          transportCost != null ? grossValue - transportCost : null;
+      matches.add({
+        'demandId': d['id'],
+        'buyerId': d['owner'],
+        'buyerName': d['name'],
+        'buyerRole': d['sellerRole'] ?? 'Industry',
+        'location': d['location'],
+        'material': d['material'],
+        'requiredKg': dKg,
+        'bookableKg': bookable,
+        'matchType': bookable == xKg ? 'Full' : 'Partial',
+        'offeredPrice': offeredPrice,
+        'grossValue': grossValue,
+        'distanceKm': dist,
+        'transportCost': transportCost,
+        'transportKnown': transportCost != null,
+        'transportMode': transportMode,
+        if (bestTrip != null) 'tripId': bestTrip['id'],
+        'netEarnings': netEarnings,
+        'exactMaterial': d['material'] == x['material'],
+        'isDemo': d['demo'] == true || d['catalog'] != null,
+      });
+    }
+    matches.sort((a, b) {
+      final na = a['netEarnings'] as int?;
+      final nb = b['netEarnings'] as int?;
+      if (na != null && nb != null && na != nb) return nb.compareTo(na);
+      if (na != null && nb == null) return -1;
+      if (na == null && nb != null) return 1;
+      final ga = a['grossValue'] as int;
+      final gb = b['grossValue'] as int;
+      if (ga != gb) return gb.compareTo(ga);
+      return (a['exactMaterial'] == true ? 0 : 1).compareTo(
+        b['exactMaterial'] == true ? 0 : 1,
+      );
+    });
+    return matches;
+  }
+
+  if (action == 'priceGuide') {
+    final mat = material(p);
+    final cat = _categoryOf(mat);
+    final qual = p['quality'];
+    final loc = (p['location'] ?? '').toString().trim().toLowerCase();
+    final activeSupplies = rows('supplies')
+        .where((x) => (x['kg'] as int? ?? 0) > 0 && (x['price'] as int? ?? 0) > 0)
+        .toList();
+    final activeDemands = rows('demands')
+        .where((d) => (d['kg'] as int? ?? 0) > 0 && (d['price'] as int? ?? 0) > 0)
+        .toList();
+    bool matchesCat(dynamic row) => _categoryOf(row['material']) == cat;
+    final compSupplies = activeSupplies.where(matchesCat).toList();
+    final compDemands = activeDemands.where(matchesCat).toList();
+    final genuinePrices = <int>[
+      for (final r in [...compSupplies, ...compDemands])
+        if (r['demo'] != true && r['catalog'] == null) r['price'] as int,
+    ];
+    final demoPrices = <int>[
+      for (final r in [...compSupplies, ...compDemands])
+        if (r['demo'] == true || r['catalog'] != null) r['price'] as int,
+    ];
+    final useGenuine = genuinePrices.length >= 2;
+    final poolPrices = (useGenuine ? genuinePrices : [...genuinePrices, ...demoPrices])..sort();
+    if (poolPrices.length < 2) {
+      return {
+        'sufficient': false,
+        'material': mat,
+        'category': cat,
+        'sampleCount': poolPrices.length,
+        'supplyCount': compSupplies.length,
+        'demandCount': compDemands.length,
+        'isDemoData': false,
+      };
+    }
+    final exactMatches = <int>[
+      for (final r in [...compSupplies, ...compDemands])
+        if (r['material'] == mat &&
+            (qual == null || r['quality'] == null || r['quality'] == qual) &&
+            (loc.isEmpty || (r['location'] ?? '').toString().toLowerCase().contains(loc.split(',').first.trim())))
+          r['price'] as int,
+    ]..sort();
+    final ref = exactMatches.length >= 2 ? exactMatches : poolPrices;
+    final minPrice = ref.first;
+    final maxPrice = ref.last;
+    final avg = (ref.reduce((a, b) => a + b) / ref.length).round();
+    return {
+      'sufficient': true,
+      'material': mat,
+      'category': cat,
+      'minPrice': minPrice,
+      'maxPrice': maxPrice,
+      'suggestedPrice': avg,
+      'sampleCount': ref.length,
+      'supplyCount': compSupplies.length,
+      'demandCount': compDemands.length,
+      'isDemoData': !useGenuine && demoPrices.isNotEmpty,
+    };
+  }
+
+  if (action == 'matchBuyers') {
+    final x = getRow('supplies', p['supplyId']);
+    return {
+      'supply': x,
+      'buyers': matchBuyersForSupply(x),
+    };
+  }
+
+  J? createdSupply;
   if (action == 'supply' || action == 'demand') {
     final cadence = p['cadence'] ?? 'Once';
     if (!['Weekly', 'Monthly', 'Once'].contains(cadence))
@@ -716,7 +1053,7 @@ J apply(J s, String action, J p) {
       reject('Collection requests require pickup, not seller delivery');
     if (p['localOnly'] != null && p['localOnly'] is! bool)
       reject('Check local requirement');
-    add(action == 'supply' ? 'supplies' : 'demands', {
+    final created = add(action == 'supply' ? 'supplies' : 'demands', {
       'kg': amount(p, 'kg'),
       'material': material(p),
       'price': intent == null ? _cost(p, 'price', null) : _lotPrice(p, intent),
@@ -745,6 +1082,7 @@ J apply(J s, String action, J p) {
       },
       'description': description,
     });
+    if (action == 'supply') createdSupply = created;
   }
   if (action == 'trip') {
     require('Transporter');
@@ -1068,9 +1406,12 @@ J apply(J s, String action, J p) {
         'renew',
         'profile',
         'bid',
+        'proposeSale',
         'counter',
         'agree',
         'decideOffer',
+        'matchBuyers',
+        'priceGuide',
         'replay',
         'seed',
         'supply',
@@ -1108,15 +1449,36 @@ J apply(J s, String action, J p) {
     'host': host,
     'offers': [
       for (final o in rows('offers'))
-        if (o['seller'] == uid || o['owner'] == uid)
+        if (o['seller'] == uid ||
+            o['owner'] == uid ||
+            o['buyerId'] == uid ||
+            o['sellerId'] == uid)
           {
             ...o,
-            'buyer': o['name'],
+            'direction': o['direction'] ?? 'buy',
+            'buyerId': o['buyerId'] ?? o['owner'],
+            'sellerId': o['sellerId'] ?? o['seller'],
+            'awaitingParty':
+                o['awaitingParty'] ??
+                (o['status'] == 'Countered'
+                    ? (o['buyerId'] ?? o['owner'])
+                    : (o['sellerId'] ?? o['seller'])),
+            'buyer': o['buyerName'] ?? o['name'],
+            'sellerName': o['sellerName'] ?? '',
+            'deliveryMethod': o['deliveryMethod'] ?? 'Buyer pickup',
+            'totalValue': (o['kg'] as int) * (o['price'] as int),
             'cost': o['cost'] ?? 180,
             'material':
-                o['material'] ?? getRow('supplies', o['supplyId'])['material'],
+                o['material'] ??
+                (o['supplyId'] != null
+                    ? getRow('supplies', o['supplyId'])['material']
+                    : 'Miscellaneous'),
           },
     ],
+    if (createdSupply != null) ...{
+      'createdSupply': createdSupply,
+      'buyerMatches': matchBuyersForSupply(createdSupply),
+    },
     'history': listings.where((x) => x['owner'] == uid).toList(),
     'supplies': listings.where((x) => x['kg'] > 0).toList(),
     'demands': rows('demands').where((x) => x['kg'] > 0).toList(),

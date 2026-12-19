@@ -190,6 +190,11 @@ void main() {
     await tapLabel(t, 'Sign in');
     expect(find.text('Start 20 kg collection'), findsNothing);
     await tapLabel(t, 'Hyderabad demo');
+    await t.drag(
+      find.byKey(const PageStorageKey('Supply')),
+      const Offset(0, 400),
+    );
+    await t.pumpAndSettle();
     await tapLabel(t, 'Start 20 kg collection');
     expect(calls.last.$1, 'startCollection');
     expect(calls.last.$2['cityDemo'], true);
@@ -414,4 +419,114 @@ void main() {
     await tapLabel(t, 'Match suppliers');
     expect(find.text('Book pickup'), findsNothing);
   });
+  testWidgets(
+    'Individual has 3 tabs, sees competitive pricing and immediate buyer matches',
+    (t) async {
+      await launch(t, 1280, (a, d) async {
+        if (a == 'login') return {'token': 'test'};
+        if (a == 'priceGuide') {
+          return {
+            'sufficient': true,
+            'minPrice': 20,
+            'maxPrice': 30,
+            'suggestedPrice': 25,
+            'sampleCount': 4,
+            'supplyCount': 2,
+            'demandCount': 2,
+            'isDemoData': true,
+          };
+        }
+        if (a == 'supply') {
+          return {
+            ...snapshot('Household'),
+            'supplies': [
+              {
+                'id': 9,
+                'owner': 1,
+                'name': 'Home',
+                'material': 'Plastics',
+                'kg': 10,
+                'price': 25,
+                'location': 'Kukatpally, Hyderabad',
+                'intent': 'Sell',
+              },
+            ],
+            'createdSupply': {
+              'id': 9,
+              'material': 'Plastics',
+              'kg': 10,
+              'price': 25,
+            },
+            'buyerMatches': [
+              {
+                'demandId': 50,
+                'buyerId': 8,
+                'buyerName': 'Deccan Works',
+                'buyerRole': 'Industry',
+                'location': 'Balanagar, Hyderabad',
+                'material': 'Plastics',
+                'requiredKg': 25,
+                'bookableKg': 10,
+                'matchType': 'Partial',
+                'offeredPrice': 28,
+                'grossValue': 280,
+                'distanceKm': 4.1,
+                'transportCost': null,
+                'transportKnown': false,
+                'transportMode': 'Unknown transport',
+                'netEarnings': null,
+              },
+            ],
+          };
+        }
+        return {
+          ...snapshot('Household'),
+          'personal': {
+            'salesEarnings': 500,
+            'purchaseSpend': 120,
+            'completedSales': 1,
+            'completedPurchases': 1,
+            'completedTransactions': 2,
+            'soldKg': 20,
+            'purchasedKg': 5,
+            'recoveredKg': 20,
+            'co2Kg': 0.0,
+            'soldByMaterial': {'Plastics': 20},
+            'purchasedByMaterial': {'Paper & Cardboard': 5},
+          },
+        };
+      });
+      await tapLabel(t, 'Sign in');
+      // Only 3 main tabs for Individual/Household
+      expect(find.text('Supply'), findsWidgets);
+      expect(find.text('Demand'), findsWidgets);
+      expect(find.text('Impact'), findsWidgets);
+      expect(find.text('Trips'), findsNothing);
+      expect(find.text('Orders'), findsNothing);
+
+      // Impact shows personal stats
+      await tapLabel(t, 'Impact');
+      expect(find.text('₹500'), findsOneWidget);
+      expect(find.text('₹120'), findsOneWidget);
+      expect(find.text('20 kg confirmed recovered'), findsOneWidget);
+
+      // Create supply shows competitive pricing and opens Matching buyers
+      await tapLabel(t, 'Supply');
+      await tapLabel(t, 'List material');
+      await t.pumpAndSettle();
+      expect(
+        find.textContaining('Competitive range: ₹20 – ₹30/kg'),
+        findsOneWidget,
+      );
+      await tapLabel(t, 'Use ₹25/kg');
+      await t.enterText(
+        find.widgetWithText(TextField, 'Quantity (kg)'),
+        '10',
+      );
+      await tapLabel(t, 'Publish');
+      expect(find.textContaining('Matching buyers'), findsOneWidget);
+      expect(find.textContaining('Deccan Works'), findsOneWidget);
+      expect(find.text('Send selling proposal'), findsOneWidget);
+    },
+  );
 }
