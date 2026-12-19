@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:js_interop';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -8,12 +7,13 @@ import 'package:image_picker/image_picker.dart';
 
 import 'brand.dart';
 
-@JS('identifyWaste')
-external JSPromise<JSString> identifyWaste(JSString url);
 typedef J = Map<String, dynamic>;
 const kinds = [
   'PET',
   'HDPE',
+  'Plastic',
+  'Metal',
+  'Other',
   'Glass',
   'Aluminium',
   'Steel',
@@ -61,7 +61,10 @@ class _ExchangeState extends State<Exchange> {
         final res = await http.get(Uri.base.resolve('/config.json'));
         host = jsonDecode(res.body)['apiUrl'];
       }
-      api = Client(host.endsWith('/') ? host : '$host/');
+      api = Client(
+        host.endsWith('/') ? host : '$host/',
+        connectionTimeout: const Duration(seconds: 85),
+      );
     }
     final result = jsonDecode(
       await api!.market.exchange(
@@ -220,7 +223,11 @@ class _ExchangeState extends State<Exchange> {
         kg = TextEditingController(),
         price = TextEditingController(),
         km = TextEditingController(),
-        desc = TextEditingController();
+        desc = TextEditingController(),
+        listingTitle = TextEditingController(),
+        subtype = TextEditingController(),
+        condition = TextEditingController(),
+        recovery = TextEditingController();
     String mat = 'PET', msg = '';
     bool scanning = false;
     final data = await showDialog<J>(
@@ -252,33 +259,41 @@ class _ExchangeState extends State<Exchange> {
                             try {
                               final f = await ImagePicker().pickImage(
                                 source: ImageSource.gallery,
-                                maxWidth: 850,
+                                maxWidth: 720,
+                                maxHeight: 720,
                                 imageQuality: 70,
                               );
                               if (f == null) return;
                               final bytes = base64Encode(await f.readAsBytes());
                               final mime = f.mimeType ?? 'image/jpeg';
-                              J result;
-                              try {
-                                result = jsonDecode(
-                                  (await identifyWaste(
-                                            'data:$mime;base64,$bytes'.toJS,
-                                          ).toDart
-                                          .timeout(const Duration(seconds: 30)))
-                                      .toDart,
+                              if (bytes.length > 440000) {
+                                throw const FormatException(
+                                  'Use a smaller photo or enter details manually.',
                                 );
-                              } catch (_) {
-                                result = await send('scan', {
-                                  'image': bytes,
-                                  'mime': mime,
-                                });
                               }
+                              final result = await send('scan', {
+                                'image': bytes,
+                                'mime': mime,
+                              });
                               if (!ctx.mounted) return;
-                              if (kinds.contains(result['material'])) {
-                                mat = result['material'];
-                              }
+                              final known = kinds.contains(
+                                result['materialCategory'],
+                              );
+                              mat = known
+                                  ? result['materialCategory']
+                                  : 'Other';
+                              listingTitle.text = result['listingTitle'];
+                              subtype.text = result['probableSubtype'];
+                              condition.text = result['visibleCondition'];
+                              recovery.text =
+                                  (result['suggestedRecoveryMethods'] as List)
+                                      .join('; ');
                               desc.text = result['description'];
-                              msg = desc.text;
+                              msg = known
+                                  ? 'NVIDIA suggestions filled in. Check all fields.'
+                                  : 'Material uncertain. Select the correct category.';
+                            } on FormatException catch (e) {
+                              msg = e.message;
                             } catch (_) {
                               msg = 'Could not classify this photo. Select the material manually.';
                             } finally {
@@ -287,7 +302,7 @@ class _ExchangeState extends State<Exchange> {
                           },
                   ),
                   const Text(
-                    'Local AI first. If unavailable, the photo may be sent for Gemini analysis. Review before posting.',
+                    'Scan sends this photo to NVIDIA via ReLoop. Avoid personal information. Review the suggestions before posting.',
                   ),
                   if (msg.isNotEmpty)
                     Text(msg, style: const TextStyle(color: forest)),
@@ -316,7 +331,13 @@ class _ExchangeState extends State<Exchange> {
                 ),
                 field(loc, trip ? 'Destination city' : 'City'),
                 if (trip) field(km, 'Estimated detour (km)', numeric: true),
-                if (supply) field(desc, 'Notes / condition'),
+                if (supply) ...[
+                  field(listingTitle, 'Listing title'),
+                  field(subtype, 'Probable subtype'),
+                  field(condition, 'Visible condition'),
+                  field(recovery, 'Recovery methods (separate with ;)'),
+                  field(desc, 'Description'),
+                ],
               ],
             ),
           ),
@@ -359,6 +380,14 @@ class _ExchangeState extends State<Exchange> {
                         'location': loc.text,
                         'km': int.tryParse(km.text),
                         'description': desc.text,
+                        'listingTitle': listingTitle.text,
+                        'probableSubtype': subtype.text,
+                        'visibleCondition': condition.text,
+                        'suggestedRecoveryMethods': recovery.text
+                            .split(';')
+                            .map((x) => x.trim())
+                            .where((x) => x.isNotEmpty)
+                            .toList(),
                       });
                     },
               child: const Text('Publish'),
@@ -550,8 +579,8 @@ class _ExchangeState extends State<Exchange> {
                   icon: Icons.local_shipping_outlined,
                 )
               : tile(
-                  "${v['material']}  ·  ${v['kg']} kg",
-                  "${v['name']} • ${v['location']}\n₹${v['price']}/kg  ${v['description'] ?? ''}",
+                  "${v['listingTitle'] ?? v['material']}  ·  ${v['kg']} kg",
+                  "${v['name']} • ${v['location']}\n₹${v['price']}/kg  ${v['description'] ?? ''}\n${[if (v['listingTitle'] != null) v['material'], v['probableSubtype'], v['visibleCondition'], ...?(v['suggestedRecoveryMethods'] as List?)].whereType<String>().join(' · ')}",
                   button: supply
                       ? null
                       : TextButton.icon(
