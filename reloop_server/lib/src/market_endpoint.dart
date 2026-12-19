@@ -9,5 +9,8 @@ class MarketEndpoint extends Endpoint {
         localKey: action == 'scan'
             ? session.serverpod.getPassword('groqApiKey')
             : null,
+        orsKey: action == 'route'
+            ? session.serverpod.getPassword('orsApiKey')
+            : null,
       );
 }

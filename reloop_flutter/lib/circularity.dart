@@ -404,6 +404,38 @@ extension _Circularity on _ExchangeState {
             onPressed: () => confirmRecovery(o),
             child: const Text('Record recovery'),
           ),
+        TextButton.icon(
+          icon: const Icon(Icons.directions_outlined),
+          label: const Text('Get Directions'),
+          onPressed: () {
+            final stops = <J>[
+              for (final p in (o['parts'] as List).cast<J>())
+                if (p['geo'] is J && p['geo']['lat'] is num)
+                  {
+                    'lat': p['geo']['lat'],
+                    'lng': p['geo']['lng'],
+                    'label': p['location'] ?? p['name'] ?? 'Pickup',
+                  },
+              if (o['destGeo'] is J && o['destGeo']['lat'] is num)
+                {
+                  'lat': o['destGeo']['lat'],
+                  'lng': o['destGeo']['lng'],
+                  'label': o['location'] ?? 'Delivery',
+                },
+            ];
+            if (stops.length >= 2) {
+              showRouteMapDialog(
+                title: 'Order #${o['id']} Route',
+                stops: stops,
+              );
+            } else {
+              showDirectionsMenu(
+                o['destGeo'] as J?,
+                o['location'] as String?,
+              );
+            }
+          },
+        ),
         TextButton(
           onPressed: () => showDialog<void>(
             context: context,

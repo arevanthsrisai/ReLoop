@@ -85,7 +85,11 @@ Map<String, String> localVisionConfig() {
   if (!file.existsSync()) return {};
   return {
     for (final line in file.readAsLinesSync())
-      if (line.startsWith('GROQ_API_KEY=') || line.startsWith('GROQ_MODEL='))
+      if (line.startsWith('GROQ_API_KEY=') ||
+          line.startsWith('GROQ_MODEL=') ||
+          line.startsWith('ORS_API_KEY=') ||
+          line.startsWith('GEOCODING_URL=') ||
+          line.startsWith('ROUTING_BASE_URL='))
         line.substring(0, line.indexOf('=')): line
             .substring(line.indexOf('=') + 1)
             .trim(),

@@ -63,24 +63,6 @@ const _areaCoords = <String, (double, double)>{
   }
   return null;
 }
-
-double? _distanceKm(String a, String b) {
-  if (a.trim().isEmpty || b.trim().isEmpty) return null;
-  if (a.trim().toLowerCase() == b.trim().toLowerCase()) return 1.0;
-  final ca = _coords(a), cb = _coords(b);
-  if (ca == null || cb == null) return null;
-  const r = 6371.0;
-  final dLat = (cb.$1 - ca.$1) * pi / 180;
-  final dLon = (cb.$2 - ca.$2) * pi / 180;
-  final h =
-      sin(dLat / 2) * sin(dLat / 2) +
-      cos(ca.$1 * pi / 180) *
-          cos(cb.$1 * pi / 180) *
-          sin(dLon / 2) *
-          sin(dLon / 2);
-  final km = 2 * r * asin(sqrt(h));
-  return double.parse((km < 1.0 ? 1.0 : km).toStringAsFixed(1));
-}
 String _route(J lot) {
   final kind = lot['material'];
   if (['Reusable', 'Wood', 'Textiles'].contains(kind))

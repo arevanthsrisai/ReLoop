@@ -3,7 +3,10 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
+import 'package:latlong2/latlong.dart';
 import 'package:reloop_client/reloop_client.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -16,6 +19,7 @@ part 'hubs.dart';
 part 'discover.dart';
 part 'collector.dart';
 part 'recurring.dart';
+part 'location.dart';
 
 const qualities = ['Mixed', 'Sorted', 'Ready'];
 const methods = [
@@ -162,6 +166,8 @@ class _ExchangeState extends State<Exchange> {
     sortOrder = 'Default';
     collectorSort = 'Profitability';
     collectorData = null;
+    mapView = false;
+    mapSelectedRow = null;
     hubFilter = '';
     myPostTabs.clear();
   }
@@ -170,6 +176,9 @@ class _ExchangeState extends State<Exchange> {
   String collectorSort = 'Profitability';
   J? collectorData;
   bool loadingOpportunities = false;
+  bool mapView = false;
+  J? mapSelectedRow;
+  J? regGeo;
   bool register = false, busy = false, demo = false;
   J state = {};
   bool live = false;
@@ -423,6 +432,7 @@ class _ExchangeState extends State<Exchange> {
             'name': name.text.trim(),
             'role': role,
             'location': city.text.trim(),
+            'geo': ?regGeo,
           },
         });
         token = result['token'];
@@ -467,6 +477,29 @@ class _ExchangeState extends State<Exchange> {
           if (register) ...[
             field(name, 'Name or organisation'),
             field(city, 'City'),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.map_outlined),
+                label: Text(
+                  regGeo != null
+                      ? 'Location pinned (${formatGeoLabel(regGeo!)})'
+                      : 'Pick on map / GPS',
+                ),
+                onPressed: () async {
+                  final picked = await pickLocationDialog(
+                    initialGeo: regGeo,
+                    initialCity: city.text,
+                  );
+                  if (picked != null && mounted) {
+                    setState(() {
+                      regGeo = picked['geo'] as J;
+                      city.text = picked['label'] as String;
+                    });
+                  }
+                },
+              ),
+            ),
             dropdown(
               groups.keys.toList(),
               group,
@@ -668,6 +701,7 @@ class _ExchangeState extends State<Exchange> {
     Uint8List? previewBytes;
     String? uploadedImage;
     int? uploadedImageId;
+    J? itemGeo = user['geo'] is J ? J.from(user['geo'] as J) : null;
 
     J? priceGuide;
     var guideKey = '';
@@ -1030,6 +1064,30 @@ class _ExchangeState extends State<Exchange> {
                     numeric: true,
                   ),
                 field(loc, trip ? 'Destination city' : 'City'),
+                if (!trip)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.map_outlined),
+                      label: Text(
+                        itemGeo != null
+                            ? 'Pinned: ${formatGeoLabel(itemGeo!, fallback: loc.text)}'
+                            : 'Change pickup/delivery location on map',
+                      ),
+                      onPressed: () async {
+                        final picked = await pickLocationDialog(
+                          initialGeo: itemGeo,
+                          initialCity: loc.text,
+                        );
+                        if (picked != null && ctx.mounted) {
+                          refresh(() {
+                            itemGeo = picked['geo'] as J;
+                            loc.text = picked['label'] as String;
+                          });
+                        }
+                      },
+                    ),
+                  ),
                 if (trip) field(km, 'Estimated detour (km)', numeric: true),
                 if (!supply)
                   Form(
@@ -1251,6 +1309,7 @@ class _ExchangeState extends State<Exchange> {
                             ? int.parse(price.text)
                             : 0,
                         'location': loc.text,
+                        'geo': ?itemGeo,
                         'km': int.tryParse(km.text),
                         'description': desc.text,
                         for(final e in observationInputs.entries) if(e.value.text.trim().isNotEmpty) e.key:e.value.text.trim(),
@@ -2074,6 +2133,22 @@ class _ExchangeState extends State<Exchange> {
                 label: const Text('My posts'),
               ),
             ),
+            if (!trip)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: ChoiceChip(
+                  avatar: Icon(
+                    mapView ? Icons.view_list : Icons.map_outlined,
+                    size: 18,
+                  ),
+                  label: Text(mapView ? 'List view' : 'Map view'),
+                  selected: mapView,
+                  onSelected: (v) => setState(() {
+                    mapView = v;
+                    mapSelectedRow = null;
+                  }),
+                ),
+              ),
           ],
         ),
         if (supply && filter != 'All')
@@ -2081,6 +2156,14 @@ class _ExchangeState extends State<Exchange> {
             padding: const EdgeInsets.only(bottom: 14),
             child: Text(estimate(state['supplies'], filter, null)),
           ),
+        if (mapView && !trip)
+          marketplaceMapView(
+            [...rows, ...samples],
+            isSupply: supply,
+            selectedRow: mapSelectedRow,
+            onSelect: (r) => setState(() => mapSelectedRow = r),
+          )
+        else ...[
         if (rows.isEmpty && samples.isEmpty && !loadingExamples)
           tile(
             ownOnly ? 'You have no matching posts' : 'No matching posts',
@@ -2254,6 +2337,7 @@ class _ExchangeState extends State<Exchange> {
             columns: true,
           ),
         ],
+        ],
       ],
       action: simulation || supply || (trip ? carrier : buyer)
           ? FilledButton.icon(
@@ -2266,9 +2350,12 @@ class _ExchangeState extends State<Exchange> {
   }
 
   Widget cityButton(J v) => TextButton.icon(
-    icon: const Icon(Icons.map_outlined),
-    label: const Text('City map'),
-    onPressed: () => openCity(v['location']),
+    icon: const Icon(Icons.directions_outlined),
+    label: const Text('Open in Maps'),
+    onPressed: () => showDirectionsMenu(
+      v['geo'] as J?,
+      v['location'] as String?,
+    ),
   );
   Widget home() {
     final orders = state['orders'] as List;

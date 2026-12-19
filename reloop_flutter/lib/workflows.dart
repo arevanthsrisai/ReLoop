@@ -79,6 +79,7 @@ extension _Workflows on _ExchangeState {
     int? selectedSupplyId = initialSupplyId ??
         (myMatchingSupplies.isNotEmpty ? myMatchingSupplies.first['id'] as int : null);
     final form = GlobalKey<FormState>();
+    J? profileGeo = profile && user['geo'] is J ? J.from(user['geo'] as J) : null;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -262,6 +263,30 @@ extension _Workflows on _ExchangeState {
                         },
                       ),
                     ),
+                  if (profile)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.map_outlined),
+                        label: Text(
+                          profileGeo != null
+                              ? 'Pinned: ${formatGeoLabel(profileGeo!, fallback: values['location'])}'
+                              : 'Pick on map / GPS',
+                        ),
+                        onPressed: () async {
+                          final picked = await pickLocationDialog(
+                            initialGeo: profileGeo,
+                            initialCity: values['location'],
+                          );
+                          if (picked != null && ctx.mounted) {
+                            refresh(() {
+                              profileGeo = picked['geo'] as J;
+                              values['location'] = picked['label'] as String;
+                            });
+                          }
+                        },
+                      ),
+                    ),
                   if (bid || edit || counter || proposeSale)
                     Padding(
                       padding: const EdgeInsets.only(top: 16),
@@ -312,6 +337,7 @@ extension _Workflows on _ExchangeState {
             deliveryMethod == 'Collector' &&
             selectedTripId > 0)
           'tripId': selectedTripId,
+        if (profile && profileGeo != null) 'geo': profileGeo,
         for (final entry in values.entries)
           entry.key: profile ? entry.value.trim() : int.parse(entry.value),
       });

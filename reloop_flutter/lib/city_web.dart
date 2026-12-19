@@ -8,6 +8,18 @@ void openCity(String city) {
   web.window.open(url.toString(), '_blank', 'noopener,noreferrer');
 }
 
+void openDirections(double lat, double lng, {bool osm = false}) {
+  final url = osm
+      ? Uri.https('www.openstreetmap.org', '/directions', {
+          'to': '$lat,$lng',
+        })
+      : Uri.https('www.google.com', '/maps/dir/', {
+          'api': '1',
+          'destination': '$lat,$lng',
+        });
+  web.window.open(url.toString(), '_blank', 'noopener,noreferrer');
+}
+
 String readSession() {
   try {
     return web.window.sessionStorage.getItem('reloop.tab') ?? '';

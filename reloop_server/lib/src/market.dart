@@ -14,6 +14,7 @@ part 'hubs.dart';
 part 'operations.dart';
 part 'recovery.dart';
 part 'hyderabad.dart';
+part 'geo.dart';
 
 typedef J = Map<String, dynamic>;
 final _loopback = Platform.environment['PGHOST'] == '127.0.0.1';
@@ -104,6 +105,7 @@ J initial() => {
 };
 J profile(J u) => {
   for (final k in ['name', 'role', 'id', 'location']) k: u[k],
+  if (u['geo'] != null) 'geo': u['geo'],
 };
 final _authAttempts = <String, List<DateTime>>{};
 void _throttle(J p) {
@@ -125,6 +127,7 @@ Future<String> exchangeMarket(
   String action,
   String payload, {
   String? localKey,
+  String? orsKey,
 }) async {
   try {
     if (action.length > 24 ||
@@ -139,6 +142,13 @@ Future<String> exchangeMarket(
     }
     if (p is! J) reject('Invalid request');
     if (action == 'login' || action == 'register') _throttle(p);
+    if (action == 'geocode') return jsonEncode(await geocodeAddress(p));
+    if (action == 'reverseGeocode') {
+      return jsonEncode(await reverseGeocodeCoords(p));
+    }
+    if (action == 'route') {
+      return jsonEncode(await computeRoute(p, orsKey: orsKey));
+    }
     if (action == 'uploadImage') return jsonEncode(await uploadImage(p));
     if (action == 'scan') return jsonEncode(await scan(p, localKey));
     final rowsActive =
@@ -240,10 +250,12 @@ J apply(J s, String action, J p) {
         'Municipal',
       ].contains(p['role']))
         reject('Choose a role');
+      final regGeo = parseGeo(p['geo']);
       u = {
         'id': next(),
         'name': text(p, 'name'),
         'location': text(p, 'location'),
+        if (regGeo != null) 'geo': regGeo,
         'email': email,
         'role': p['role'],
         'password': BCrypt.hashpw(pw, BCrypt.gensalt(logRounds: 10)),
@@ -847,7 +859,12 @@ J apply(J s, String action, J p) {
   if (action == 'profile') {
     final name = text(p, 'name'), location = text(p, 'location');
     if (locked) reject('Shared demo profiles cannot be edited');
-    user.addAll({'name': name, 'location': location});
+    final profGeo = parseGeo(p['geo']);
+    user.addAll({
+      'name': name,
+      'location': location,
+      if (profGeo != null) 'geo': profGeo,
+    });
   }
   String due(String cadence) {
     if (cadence == 'Weekly')
@@ -926,10 +943,7 @@ J apply(J s, String action, J p) {
       if (d['localOnly'] == true && !_near(x, d)) continue;
       final bookable = min(xKg, dKg);
       if (bookable <= 0) continue;
-      final dist = _distanceKm(
-        (x['location'] ?? '').toString(),
-        (d['location'] ?? '').toString(),
-      );
+      final dist = haversineKm(coordsOf(x), coordsOf(d));
       final fittingTrips = trips
           .where(
             (t) =>
@@ -967,6 +981,14 @@ J apply(J s, String action, J p) {
         'offeredPrice': offeredPrice,
         'grossValue': grossValue,
         'distanceKm': dist,
+        'distanceType': dist != null ? 'straight_line' : null,
+        if (publicGeo(
+              d['geo'] as J?,
+              isHousehold: (d['sellerRole'] ?? '') == 'Household',
+              isOwner: d['owner'] == uid,
+            )
+            case final J g)
+          'geo': g,
         'transportCost': transportCost,
         'transportKnown': transportCost != null,
         'transportMode': transportMode,
@@ -1105,23 +1127,14 @@ J apply(J s, String action, J p) {
         final pa = a['price'] as int? ?? 0;
         final pb = b['price'] as int? ?? 0;
         if (pa != pb) return pa.compareTo(pb);
-        final da = _distanceKm(
-          (a['location'] ?? '').toString(),
-          (d['location'] ?? '').toString(),
-        );
-        final db = _distanceKm(
-          (b['location'] ?? '').toString(),
-          (d['location'] ?? '').toString(),
-        );
+        final da = haversineKm(coordsOf(a), coordsOf(d));
+        final db = haversineKm(coordsOf(b), coordsOf(d));
         if (da != null && db != null && da != db) return da.compareTo(db);
         return (b['kg'] as int).compareTo(a['kg'] as int);
       });
 
       var remaining = min(dKg, vehicleCapacity);
       final selected = <J>[];
-      final seenLocations = <String>{};
-      var totalDistance = 0.0;
-      var distanceKnown = true;
       var supplierPayments = 0;
       var combinedKg = 0;
 
@@ -1130,16 +1143,7 @@ J apply(J s, String action, J p) {
         final avail = x['kg'] as int;
         final take = min(avail, remaining);
         if (take <= 0) continue;
-        final dist = _distanceKm(
-          (x['location'] ?? '').toString(),
-          (d['location'] ?? '').toString(),
-        );
-        if (dist == null) {
-          distanceKnown = false;
-        } else {
-          final locKey = (x['location'] ?? '').toString().trim().toLowerCase();
-          if (seenLocations.add(locKey)) totalDistance += dist;
-        }
+        final dist = haversineKm(coordsOf(x), coordsOf(d));
         final uPrice = x['price'] as int? ?? 0;
         supplierPayments += take * uPrice;
         combinedKg += take;
@@ -1156,16 +1160,49 @@ J apply(J s, String action, J p) {
           'unitPrice': uPrice,
           'totalCost': take * uPrice,
           'distanceKm': dist,
+          'distanceType': dist != null ? 'straight_line' : null,
+          if (publicGeo(
+                x['geo'] as J?,
+                isHousehold: (x['sellerRole'] ?? '') == 'Household',
+                isOwner: x['owner'] == uid,
+              )
+              case final J g)
+            'geo': g,
           'image': x['image'],
         });
       }
       if (selected.isEmpty) continue;
 
+      final ordered = optimizePickupOrder(
+        selected,
+        startCoords: coordsOf(user),
+        destCoords: coordsOf(d),
+      );
+      var routeKm = 0.0;
+      var distanceKnown = coordsOf(d) != null;
+      (double, double)? prev = coordsOf(user);
+      for (final s in ordered) {
+        final cur = coordsOf(s);
+        if (cur == null) {
+          distanceKnown = false;
+        } else if (prev != null) {
+          routeKm += haversineKm(prev, cur) ?? 0.0;
+        }
+        prev = cur ?? prev;
+      }
+      if (prev != null && coordsOf(d) != null) {
+        routeKm += haversineKm(prev, coordsOf(d)) ?? 0.0;
+      } else if (coordsOf(d) == null) {
+        distanceKnown = false;
+      }
+
       final industryPrice = d['price'] as int? ?? 0;
       final industryPayment = combinedKg * industryPrice;
       final fulfillmentPct = (100 * combinedKg / dKg).round().clamp(0, 100);
       final double? estDist =
-          distanceKnown ? double.parse(totalDistance.toStringAsFixed(1)) : null;
+          distanceKnown ? double.parse((routeKm < 0.2 ? 0.2 : routeKm).toStringAsFixed(1)) : null;
+      final int? estDurationMin =
+          estDist != null ? max(1, (estDist / 28 * 60).round()) : null;
 
       int? estExpenses;
       bool expensesKnown = false;
@@ -1208,13 +1245,22 @@ J apply(J s, String action, J p) {
         'requiredKg': dKg,
         'combinedKg': combinedKg,
         'fulfillmentPct': fulfillmentPct,
-        'supplierCount': selected.length,
-        'suppliers': selected,
+        'supplierCount': ordered.length,
+        'suppliers': ordered,
+        if (publicGeo(
+              d['geo'] as J?,
+              isHousehold: (d['sellerRole'] ?? '') == 'Household',
+              isOwner: d['owner'] == uid,
+            )
+            case final J dg)
+          'destGeo': dg,
         'offeredPrice': industryPrice,
         'totalSupplierPayments': supplierPayments,
         'expectedIndustryPayment': industryPayment,
         'grossSpread': grossSpread,
         'estimatedDistanceKm': estDist,
+        'distanceType': estDist != null ? 'straight_line' : null,
+        'estimatedDurationMin': estDurationMin,
         'estimatedExpenses': estExpenses,
         'expensesKnown': expensesKnown,
         'aggregationNetEarnings': aggNetEarnings,
@@ -1405,6 +1451,7 @@ J apply(J s, String action, J p) {
       'material': material(p),
       'price': intent == null ? _cost(p, 'price', null) : _lotPrice(p, intent),
       'location': text(p, 'location'),
+      if (parseGeo(p['geo']) ?? user['geo'] case final J g) 'geo': g,
       'originalKg': amount(p, 'kg'),
       if (action == 'demand') ...{
         if (p['deadline'] != null) 'deadline': _future(p, 'deadline', now),
@@ -1835,8 +1882,30 @@ J apply(J s, String action, J p) {
       'buyerMatches': matchBuyersForSupply(createdSupply),
     },
     'history': listings.where((x) => x['owner'] == uid).toList(),
-    'supplies': listings.where((x) => x['kg'] > 0).toList(),
-    'demands': rows('demands').where((x) => x['kg'] > 0).toList(),
+    'supplies': [
+      for (final J x in listings.where((x) => x['kg'] > 0))
+        if (publicGeo(
+              x['geo'] as J?,
+              isHousehold: (x['sellerRole'] ?? '') == 'Household',
+              isOwner: x['owner'] == uid,
+            )
+            case final J g)
+          {...x, 'geo': g}
+        else
+          x,
+    ],
+    'demands': [
+      for (final J d in rows('demands').where((x) => x['kg'] > 0))
+        if (publicGeo(
+              d['geo'] as J?,
+              isHousehold: (d['sellerRole'] ?? '') == 'Household',
+              isOwner: d['owner'] == uid,
+            )
+            case final J g)
+          {...d, 'geo': g}
+        else
+          d,
+    ],
     'trips': rows('trips').where((x) => x['capacity'] > 0).toList(),
     'orders': rows('orders')
         .where(

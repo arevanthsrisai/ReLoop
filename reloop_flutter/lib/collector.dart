@@ -105,52 +105,83 @@ extension _Collector on _ExchangeState {
                     ),
                     const SizedBox(height: 12),
                     const Text(
-                      'Adjust supplier cluster',
+                      'Adjust supplier cluster & pickup order',
                       style: TextStyle(fontWeight: FontWeight.bold, color: forest),
                     ),
-                    for (final s in suppliers)
-                      CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        value: selected[s['supplyId'] as int] ?? false,
-                        onChanged: (v) => refresh(
-                          () => selected[s['supplyId'] as int] = v ?? false,
-                        ),
-                        title: Text(
-                          '${s['name']} · ${s['location']}',
-                        ),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${s['availableKg']} kg available at ₹${s['unitPrice']}/kg · ${s['distanceKm'] != null ? '${s['distanceKm']} km' : 'Distance unknown'}',
+                    for (var idx = 0; idx < suppliers.length; idx++)
+                      Builder(
+                        builder: (context) {
+                          final s = suppliers[idx];
+                          return CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            value: selected[s['supplyId'] as int] ?? false,
+                            onChanged: (v) => refresh(
+                              () =>
+                                  selected[s['supplyId'] as int] = v ?? false,
                             ),
-                            if (selected[s['supplyId'] as int] == true)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 6),
-                                child: TextFormField(
-                                  initialValue: qtyValues[s['supplyId'] as int],
-                                  keyboardType: TextInputType.number,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Collect quantity (kg)',
-                                  ),
-                                  onChanged: (val) => refresh(
-                                    () => qtyValues[s['supplyId'] as int] =
-                                        val.trim(),
-                                  ),
-                                  validator: (val) {
-                                    if (selected[s['supplyId'] as int] != true) {
-                                      return null;
-                                    }
-                                    final n = int.tryParse(val ?? '') ?? 0;
-                                    if (n <= 0 || n > (s['availableKg'] as int)) {
-                                      return 'Enter 1–${s['availableKg']} kg';
-                                    }
-                                    return null;
-                                  },
+                            title: Text(
+                              'Stop ${idx + 1}: ${s['name']} · ${s['location']}',
+                            ),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${s['availableKg']} kg available at ₹${s['unitPrice']}/kg · ${s['distanceKm'] != null ? '${s['distanceKm']} km' : 'Distance unknown'}',
                                 ),
-                              ),
-                          ],
-                        ),
+                                if (suppliers.length > 1)
+                                  Row(
+                                    children: [
+                                      if (idx > 0)
+                                        TextButton(
+                                          onPressed: () => refresh(() {
+                                            final item = suppliers.removeAt(idx);
+                                            suppliers.insert(idx - 1, item);
+                                          }),
+                                          child: const Text('Move up'),
+                                        ),
+                                      if (idx < suppliers.length - 1)
+                                        TextButton(
+                                          onPressed: () => refresh(() {
+                                            final item = suppliers.removeAt(idx);
+                                            suppliers.insert(idx + 1, item);
+                                          }),
+                                          child: const Text('Move down'),
+                                        ),
+                                    ],
+                                  ),
+                                if (selected[s['supplyId'] as int] == true)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 6),
+                                    child: TextFormField(
+                                      initialValue:
+                                          qtyValues[s['supplyId'] as int],
+                                      keyboardType: TextInputType.number,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Collect quantity (kg)',
+                                      ),
+                                      onChanged: (val) => refresh(
+                                        () =>
+                                            qtyValues[s['supplyId'] as int] =
+                                                val.trim(),
+                                      ),
+                                      validator: (val) {
+                                        if (selected[s['supplyId'] as int] !=
+                                            true) {
+                                          return null;
+                                        }
+                                        final n = int.tryParse(val ?? '') ?? 0;
+                                        if (n <= 0 ||
+                                            n > (s['availableKg'] as int)) {
+                                          return 'Enter 1–${s['availableKg']} kg';
+                                        }
+                                        return null;
+                                      },
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
                     const SizedBox(height: 12),
                     if (model == 'transportation')
@@ -483,10 +514,44 @@ extension _Collector on _ExchangeState {
                       ),
                     ),
                   const SizedBox(height: 12),
-                  FilledButton.icon(
-                    onPressed: () => inspectAndAcceptOpportunity(opp),
-                    icon: const Icon(Icons.tune),
-                    label: const Text('Inspect & accept opportunity'),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: () => inspectAndAcceptOpportunity(opp),
+                        icon: const Icon(Icons.tune),
+                        label: const Text('Inspect & accept opportunity'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          final stops = <J>[
+                            for (final s in (opp['suppliers'] as List).cast<J>())
+                              if (s['geo'] is J && s['geo']['lat'] is num)
+                                {
+                                  'lat': s['geo']['lat'],
+                                  'lng': s['geo']['lng'],
+                                  'label': '${s['name']} (${s['location']})',
+                                },
+                            if (opp['destGeo'] is J &&
+                                opp['destGeo']['lat'] is num)
+                              {
+                                'lat': opp['destGeo']['lat'],
+                                'lng': opp['destGeo']['lng'],
+                                'label':
+                                    '${opp['buyerName']} (${opp['location']})',
+                              },
+                          ];
+                          showRouteMapDialog(
+                            title: '${opp['buyerName']} · Pickup Route',
+                            stops: stops,
+                            optimize: true,
+                          );
+                        },
+                        icon: const Icon(Icons.route_outlined),
+                        label: const Text('View route on map'),
+                      ),
+                    ],
                   ),
                 ],
               ),
