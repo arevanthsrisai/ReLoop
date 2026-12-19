@@ -60,10 +60,14 @@ J initial() => {
 J profile(J u) => {
   for (final k in ['name', 'role', 'id', 'location']) k: u[k],
 };
-Future<String> exchangeMarket(String action, String payload) async {
+Future<String> exchangeMarket(
+  String action,
+  String payload, {
+  String? localKey,
+}) async {
   try {
     final p = jsonDecode(payload) as J;
-    if (action == 'scan') return jsonEncode(await scan(p));
+    if (action == 'scan') return jsonEncode(await scan(p, localKey));
     final result = await pool.runTx((tx) async {
       await tx.execute(
         "INSERT INTO loop_state VALUES (1,'{}') ON CONFLICT DO NOTHING",
@@ -336,8 +340,8 @@ J apply(J s, String action, J p) {
   };
 }
 
-Future<J> scan(J p) async {
-  final key = Platform.environment['NVIDIA_API_KEY'];
+Future<J> scan(J p, String? localKey) async {
+  final key = localKey ?? Platform.environment['NVIDIA_API_KEY'];
 
   final token = hash(text(p, 'token'));
   final auth = await pool.execute(
