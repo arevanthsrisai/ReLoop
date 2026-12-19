@@ -1,7 +1,14 @@
 part of 'market.dart';
 
 const _grades = ['Any', 'Mixed', 'Sorted', 'Ready'];
-const _methods = ['Reuse', 'Repair', 'Remanufacture', 'Recycle'];
+const _methods = [
+  'Reuse',
+  'Repair',
+  'Refurbish',
+  'Remanufacture',
+  'Recycle',
+  'Dispose',
+];
 String _choice(J data, String key, List<String> choices, String fallback) {
   final v = data[key] ?? fallback;
   if (!choices.contains(v)) reject('Check $key');
@@ -59,16 +66,26 @@ J _passport(J order) => {
 J _metrics(List orders, int uid) {
   final counts = {for (final m in _methods) m: 0};
   final members = <int>{};
-  int delivered = 0,
+  int rejected = 0,
+      collected = 0,
+      delivered = 0,
       recovered = 0,
       covered = 0,
       value = 0,
       baseline = 0,
       freight = 0,
       earnings = 0,
+      handling = 0,
       proceeds = 0;
   double carbon = 0;
   for (final J o in orders) {
+    if (['Collected', 'Delivered', 'Rejected'].contains(o['status']))
+      collected +=
+          (o['kg'] as int) +
+          (o['status'] == 'Delivered' ? (o['rejectedKg'] ?? 0) as int : 0);
+    rejected += o['status'] == 'Rejected'
+        ? o['kg'] as int
+        : (o['rejectedKg'] ?? 0) as int;
     if (o['status'] != 'Delivered') continue;
     final kg = o['kg'] as int;
     delivered += kg;
@@ -78,12 +95,14 @@ J _metrics(List orders, int uid) {
     if (o['carrier'] == uid && o['tripId'] != -1) earnings += o['cost'] as int;
     for (final p in o['parts']) {
       members.add(p['owner']);
+      if (p['owner'] == uid) handling += (p['handlingShare'] ?? 0) as int;
       if (p['owner'] == uid)
         proceeds += (p['kg'] as int) * ((p['price'] ?? 0) as int);
     }
     final method = o['method'];
     if (!counts.containsKey(method) || o['recoveredAt'] == null) continue;
     counts[method] = counts[method]! + kg;
+    if (method == 'Dispose') continue;
     recovered += kg;
     value += _value(o);
     final estimate = _avoided(o['material'], method, kg);
@@ -96,8 +115,14 @@ J _metrics(List orders, int uid) {
     'communityKg': delivered,
     'earnings': earnings,
     'proceeds': proceeds,
+    'handling': handling,
+    'netProceeds': proceeds - handling,
     'impact': {
       'recoveredKg': recovered,
+      'collectedKg': collected,
+      'refurbishedKg': counts['Refurbish'],
+      'disposedKg': counts['Dispose'],
+      'rejectedKg': rejected,
       'reusedKg': counts['Reuse'],
       'repairedKg': counts['Repair'],
       'remanufacturedKg': counts['Remanufacture'],
@@ -117,7 +142,7 @@ List<String> _notices(List orders, List offers, int uid) => [
   for (final o in orders.reversed)
     if (o['owner'] == uid ||
         o['carrier'] == uid ||
-        o['parts'].any((p) => p['owner'] == uid))
+        o['parts'].any((p) => p['owner'] == uid || p['hubOwner'] == uid))
       "#${o['id']} · ${o['kg']} kg ${o['material']} · ${o['method'] ?? o['status']}${o['owner'] == uid && o['status'] == 'Delivered' && o['method'] == null ? ' — confirm recovery' : ''}",
   for (final o in offers.reversed)
     if (o['owner'] == uid || o['seller'] == uid)

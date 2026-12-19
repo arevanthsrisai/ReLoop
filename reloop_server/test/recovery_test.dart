@@ -67,8 +67,20 @@ void main() {
     expect(() => call(b, 'accept', booking), throwsFormatException);
     final ref = {'orderId': result['orders'].single['id'], 'method': 'Recycle'};
     expect(() => call(b, 'recover', ref), throwsFormatException);
-    call(c, 'pickup', ref);
-    call(b, 'deliver', ref);
+    call(c, 'pickup', {
+      ...ref,
+      'code': call(h, 'issueCode', {
+        ...ref,
+        'stage': 'pickup',
+      })['orders'].single['handoffCode'],
+    });
+    call(b, 'deliver', {
+      ...ref,
+      'code': call(c, 'issueCode', {
+        ...ref,
+        'stage': 'deliver',
+      })['orders'].single['handoffCode'],
+    });
     expect(() => call(r, 'recover', ref), throwsFormatException);
     expect(
       () => call(b, 'recover', {...ref, 'method': 'Disposed'}),
@@ -147,8 +159,20 @@ void main() {
       })['offers'].single;
       final order = call(h, 'agree', {'offerId': offer['id']})['orders'].single;
       final ref = {'orderId': order['id']};
-      call(r, 'pickup', ref);
-      call(r, 'deliver', ref);
+      call(r, 'pickup', {
+        ...ref,
+        'code': call(h, 'issueCode', {
+          ...ref,
+          'stage': 'pickup',
+        })['orders'].single['handoffCode'],
+      });
+      call(r, 'deliver', {
+        ...ref,
+        'code': call(r, 'issueCode', {
+          ...ref,
+          'stage': 'deliver',
+        })['orders'].single['handoffCode'],
+      });
       final out = call(r, 'recover', {...ref, 'method': 'Repair'});
       expect(out['orders'].single['co2Kg'], isNull);
       expect(out['impact']['coveredKg'], 0);

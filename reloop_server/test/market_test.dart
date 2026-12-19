@@ -20,6 +20,31 @@ void main() {
     }
   });
   const h = 'Household', b = 'Industry', c = 'Collector', r = 'Recycler';
+  test(
+    'operator isolated rehearsal keeps custody and never joins real stock',
+    () {
+      for (final user in state['users'].take(2)) {
+        user['practiceGroup'] = -305;
+      }
+      act(h, 'supply', lot);
+      expect(act(c, 'snapshot', {'practiceGroup': -305})['supplies'], isEmpty);
+      final d = act(b, 'demand', lot)['demands'].single;
+      final ref = {'demandId': d['id']};
+      final match = act(b, 'match', ref);
+      final o = act(b, 'accept', {
+        ...ref,
+        'parts': match['parts'],
+        'tripId': -1,
+        'pickupCost': 20,
+      })['orders'].single;
+      expect(o['scope'], -305);
+      expect(o['secureHandoff'], true);
+      expect(
+        () => act(b, 'pickup', {'orderId': o['id']}),
+        throwsFormatException,
+      );
+    },
+  );
   test('negotiation only commits once and reserves agreed weight', () {
     final id = act(h, 'supply', lot)['supplies'].single['id'];
     final bid = {'supplyId': id, 'kg': 12, 'price': 21, 'cost': 50};
@@ -70,9 +95,21 @@ void main() {
     expect(() => act(b, 'accept', booking), throwsFormatException);
     final ref = {'orderId': out['orders'].single['id']};
     expect(() => act(c, 'pickup', ref), throwsFormatException);
-    act(h, 'pickup', ref);
+    act(h, 'pickup', {
+      ...ref,
+      'code': act(h, 'issueCode', {
+        ...ref,
+        'stage': 'pickup',
+      })['orders'].single['handoffCode'],
+    });
     expect(() => act(r, 'deliver', ref), throwsFormatException);
-    act(b, 'deliver', ref);
+    act(b, 'deliver', {
+      ...ref,
+      'code': act(h, 'issueCode', {
+        ...ref,
+        'stage': 'deliver',
+      })['orders'].single['handoffCode'],
+    });
     expect(() => act(b, 'deliver', ref), throwsFormatException);
     expect(act(r, 'snapshot')['communityKg'], 12);
     expect(act(r, 'snapshot')['orders'], isEmpty);

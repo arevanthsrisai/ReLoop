@@ -1,0 +1,173 @@
+// For a disposable local PostgreSQL only. Never point at production.
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'package:reloop_server/src/market.dart';
+
+Future<void> main() async {
+  if (Platform.environment['PGHOST'] != '127.0.0.1')
+    throw StateError('Local only');
+  void check(bool ok) {
+    if (!ok) throw StateError('Invariant failed');
+  }
+
+  final tag = DateTime.now().microsecondsSinceEpoch;
+  final pw = base64Url.encode(
+    List.generate(24, (_) => Random.secure().nextInt(256)),
+  );
+  final tokens = <String, String>{};
+  const h = 'Household', a = 'Aggregator', b = 'Manufacturer', c = 'Collector';
+  Future<J> call(
+    String role,
+    String action, [
+    J data = const {},
+    bool fail = false,
+  ]) async {
+    final out =
+        jsonDecode(
+              await exchangeMarket(
+                action,
+                jsonEncode({'token': tokens[role], ...data}),
+              ),
+            )
+            as J;
+    if (out.containsKey('error') != fail)
+      throw StateError('$role $action: ${out['error'] ?? 'not denied'}');
+    return out;
+  }
+
+  final city = 'Area$tag';
+  J cred(String role) => {
+    'role': role,
+    'name': 'QA $role',
+    'email': '$role$tag@example.invalid',
+    'password': pw,
+    'location': city,
+  };
+  final lot = {
+    'location': city,
+    'kg': 18,
+    'price': 12,
+    'material': 'HDPE',
+    'quality': 'Sorted',
+    'requestId': 'lot-$tag',
+  };
+  try {
+    for (final role in [
+      a,
+      h,
+      b,
+      c,
+      'Industry',
+      'Recycler',
+      'Transporter',
+      'Municipal',
+      'Commercial',
+      'Repairer',
+    ]) {
+      tokens[role] = (await call(role, 'register', cred(role)))['token'];
+      check((await call(role, 'snapshot'))['user']['role'] == role);
+    }
+    await call(h, 'scan', {'image': 'invalid', 'mime': 'image/jpeg'}, true);
+    await call(h, 'trip', {}, true);
+    final hub = (await call(a, 'createHub', {
+      ...lot,
+      'name': city,
+      'target': 15,
+      'handlingCost': 20,
+      'capacity': 40,
+      'scheduledAt': DateTime.now()
+          .toUtc()
+          .add(Duration(hours: 4))
+          .toIso8601String(),
+    }))['hubs'].last;
+    final id = (await call(h, 'supply', lot))['history'].single['id'];
+    check((await call(h, 'supply', lot))['history'].single['id'] == id);
+    await call(a, 'joinHub', {'id': id, 'hubId': hub['id']}, true);
+    await call(h, 'joinHub', {'id': id, 'hubId': hub['id']});
+    final demand = (await call(b, 'demand', {
+      ...lot,
+      'localOnly': true,
+      'price': 25,
+    }))['demands'].last;
+    final trip = (await call(c, 'trip', {
+      'location': city,
+      'km': 6,
+      'capacity': 20,
+      'cost': 100,
+    }))['trips'].last;
+    final d = {'demandId': demand['id']};
+    final match = await call(b, 'match', d);
+    check(match['parts'].single['id'] == id);
+    final booking = {...d, 'parts': match['parts'], 'tripId': trip['id']};
+    final race = await Future.wait(
+      List.generate(
+        8,
+        (_) async => jsonDecode(
+          await exchangeMarket(
+            'accept',
+            jsonEncode({'token': tokens[b], ...booking}),
+          ),
+        ),
+      ),
+    );
+    check(race.where((x) => x['error'] == null).length == 1);
+    check(race.where((x) => x['error'] == 'Demand already filled').length == 7);
+    final ref = {'orderId': (await call(a, 'snapshot'))['orders'].single['id']};
+    await call(b, 'deliver', ref, true);
+    for (final (stage, issuer, recipient) in [
+      ('pickup', h, c),
+      ('deliver', c, b),
+    ]) {
+      final code = (await call(issuer, 'issueCode', {
+        ...ref,
+        'stage': stage,
+      }))['orders'].single['handoffCode'];
+      check(
+        (await call(recipient, 'snapshot'))['orders'].single['handoffCode'] ==
+            null,
+      );
+      await call(a, stage, {...ref, 'code': code}, true);
+      await call(recipient, stage, {
+        ...ref,
+        'code': code,
+        if (stage == 'deliver') 'receivedKg': 16,
+      });
+      await call(recipient, stage, {...ref, 'code': code}, true);
+    }
+    final report = {...ref, 'method': 'Recycle'};
+    await call(h, 'recover', report, true);
+    await call(b, 'recover', report);
+    await call(b, 'recover', report, true);
+    await call(h, 'logout');
+    await call(h, 'snapshot', {}, true);
+    check((await call(h, 'scan', {}, true))['error'] == 'Sign in again');
+    tokens[h] = (await call(h, 'login', cred(h)))['token'];
+    final o = (await call(h, 'snapshot'))['orders'].single;
+    check((await call(h, 'snapshot'))['netProceeds'] == 172);
+    check(o['method'] == 'Recycle' && o['kg'] == 16 && o['rejectedKg'] == 2);
+    final cityDemo = await call(h, 'snapshot', {'cityDemo': true});
+    check(cityDemo['orders'].length >= 7);
+    check(
+      (await call(h, 'snapshot', {'cityDemo': true}))['orders'].length ==
+          cityDemo['orders'].length,
+    );
+    final ms = <int>[];
+    await Future.wait(
+      List.generate(20, (i) async {
+        final clock = Stopwatch()..start();
+        await call([a, b, c, h][i % 4], 'snapshot');
+        ms.add(clock.elapsedMilliseconds);
+      }),
+    );
+    ms.sort();
+    print(
+      'PASS 10 roles, 1/8 won, 16/18 recovered, logout and city; order ${o['id']}; 20 simultaneous snapshots p50=${ms[9]} p95=${ms[18]} ms',
+    );
+  } finally {
+    for (final role in tokens.keys) {
+      await call(role, 'logout');
+    }
+    await pool.close();
+  }
+}
