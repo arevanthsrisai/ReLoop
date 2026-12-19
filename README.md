@@ -1,2 +1,18 @@
-# ReLoop • YUGMORA 26
-A: feat/integration — brand.dart, web assets, demo, documentation, integration tests and cloud. C: feat/backend — backend, client, Flutter main and all features, seed and tests. Independent packages at root. Generated client.market.call(String action, String payload) returns JSON String. Payload object includes token after register/login(email,password,name,role: household|industry|transporter). Auth returns {token,user}. Errors {error:string}. snapshot returns {user,supplies,demands,journeys,bids,orders,impact}. seed creates isolated demo and returns demo access for full lifecycle. supply/demand {material,kg,price,location,lat,lng,description}; price INR/kg. scan {imageBase64,mimeType} returns {material,description}. journey {origin,destination,lat,lng,endLat,endLng,capacity,cost}. bid {demandId,journeyId,cost}. match {demandId} returns {allocations:[{supplyId,kg,name}],kg,options:[{journeyId,name,cost,extraKm,net}],soloCost}. accept {demandId,journeyId}; pickup/deliver {orderId}. orders include id,status,kg,material,cost,allocations. impact {kg,orders,savings}. IDs JSON integers. Write precise refinements to API.md.
+# ReLoop | YUGMORA ’26 · ST-02
+
+ReLoop pools small recyclable lots to fill an industrial order and compares shared transport against separate pickups. Flutter Web uses the generated Serverpod client. Serverpod runs on Serverpod Cloud, with a restricted PostgreSQL role on Neon.
+
+## Judge walkthrough
+1. Register with a test email and password. Use **PET demo** for private data and access to all three roles. Live posts remain separate.
+2. Under Supply → List material, try a clear bottle photo. Check the resin code yourself: MobileNet identifies objects, not polymer chemistry. Suggestions are editable. Use manual entry if inference fails. Post an unrelated material to keep the PET example intact.
+3. Demand → Match suppliers. The 100 kg PET order draws on 10, 20, 15, 30 and 25 kg. Matching enforces material and buyer budget, then selects lowest asking price and larger lots first. Only full orders can be booked. Quotes require destination city and capacity; detours are reported by carriers, not GPS measurements.
+4. Compare the ₹380 and ₹550 quotes. Accept the shared van. Orders → Confirm pickup → Confirm delivery. Impact shows the passport and 100 kg delivered. Five assumed ₹180 pickups minus ₹380 yields ₹520 **estimated** savings. This is not a measured emissions reduction or a payment.
+
+## Running and verification
+- Run `dart pub get` in reloop_server and reloop_client, `flutter pub get` in reloop_flutter. Run `serverpod generate` in reloop_server after endpoint changes.
+- On a fresh PostgreSQL database named neondb create `CREATE TABLE loop_state (id integer PRIMARY KEY, data jsonb NOT NULL);` and grant reloop_app SELECT, INSERT, UPDATE on it. Provide PGHOST and PGPASSWORD via server environment with verified TLS. Never commit passwords. Gemini fallback is optional via GEMINI_API_KEY and GEMINI_MODEL.
+- Run `dart run bin/main.dart` in reloop_server. Run `flutter run -d chrome --dart-define=API_URL=http://localhost:8080/` in reloop_flutter. Run `flutter test` there. From reloop_client, `dart run bin/check.dart http://localhost:8080/` creates an isolated QA account and exercises the transaction lifecycle.
+- Release: `flutter build web --release --dart-define=API_URL=https://reloop-yugmora26.api.serverpod.space/` then copy build/web contents into reloop_server/web/app and run `scloud deploy` from reloop_server. Set PGPASSWORD as an encrypted Cloud secret.
+
+## Prototype limits
+One locked JSONB row serializes marketplace transactions for the demo, not high-volume use. Refresh to see other accounts’ changes. Sessions last up to 24 hours in memory; sign in again after reload. No email verification, payments or recovery flow. Use test data only.

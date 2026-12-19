@@ -7,8 +7,13 @@ environment:
   sdk: ^3.13.1
 
 dependencies:
+  reloop_client:
+    path: ../reloop_client
+  http: ^1.4.0
   flutter:
     sdk: flutter
+  image_picker: ^1.2.4
+  web: ^1.1.2
 
 dev_dependencies:
   flutter_test:

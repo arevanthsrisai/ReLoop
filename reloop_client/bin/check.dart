@@ -1,0 +1,87 @@
+import 'dart:convert';
+import 'dart:math';
+import 'package:reloop_client/reloop_client.dart';
+
+void main(List<String> args) async {
+  final c = Client(args.first);
+  final id = DateTime.now().microsecondsSinceEpoch;
+  final pw = base64Url.encode(
+    List.generate(20, (_) => Random.secure().nextInt(256)),
+  );
+  String token = '';
+  bool demo = true;
+  Future<Map> call(String a, [Map data = const {}, bool fail = false]) async {
+    final r = jsonDecode(
+      await c.market.exchange(
+        a,
+        jsonEncode({'token': token, 'demo': demo, ...data}),
+      ),
+    );
+    if (r.containsKey('error') != fail)
+      throw StateError('$a: ${r['error'] ?? 'unexpected success'}');
+    return r;
+  }
+
+  void verify(bool b) {
+    if (!b) throw StateError('Failed invariant');
+  }
+
+  final cred = {
+    'email': 'test$id@example.invalid',
+    'password': pw,
+    'role': 'Industry',
+    'location': 'Amaravati',
+    'name': 'QA demo',
+  };
+  await call('register', cred);
+  await call('login', {...cred, 'password': 'nottherightpass'}, true);
+  token = (await call('login', cred))['token'];
+  final seed = await call('seed');
+  verify(seed['supplies'].length == 5);
+  final d = {'demandId': seed['demands'][0]['id']};
+  final m = await call('match', d);
+  verify(m['left'] == 0 && m['parts'].length == 5 && m['options'].length == 2);
+  final booking = {...d, 'parts': m['parts'], 'tripId': m['options'][0]['id']};
+  final o = (await call('accept', booking))['orders'][0];
+  await call('accept', booking, true);
+  final key = {'orderId': o['id']};
+  await call('deliver', key, true);
+  await call('pickup', key);
+  await call('deliver', key);
+  final saved = (await call('snapshot'))['orders'][0];
+  verify(
+    saved['status'] == 'Delivered' &&
+        saved['kg'] == 100 &&
+        saved['solo'] - saved['cost'] == 520,
+  );
+  await call('supply', {
+    'material': 'Glass',
+    'price': 8,
+    'kg': 7,
+    'location': 'Amaravati',
+  });
+  await call('demand', {
+    'material': 'Glass',
+    'price': 9,
+    'kg': 12,
+    'location': 'Amaravati',
+  });
+  final state = await call('trip', {
+    'capacity': 50,
+    'km': 3,
+    'cost': 120,
+    'location': 'Amaravati',
+  });
+  verify(
+    (await call('match', {'demandId': state['demands'].first['id']}))['left'] ==
+        5,
+  );
+  demo = false;
+  verify((await call('snapshot'))['orders'].isEmpty);
+  await call('logout');
+  await call('snapshot', {}, true);
+  print(
+    'PASS: auth, demo isolation, inventory, partial and full match, transport, repeat booking rejection, pickup, delivery, 100 kg / INR 520 estimated saving, logout',
+  );
+  c.close();
+}
