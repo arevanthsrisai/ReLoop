@@ -701,6 +701,8 @@ class _ExchangeState extends State<Exchange> {
     Uint8List? previewBytes;
     String? uploadedImage;
     int? uploadedImageId;
+    final extraPhotos = <Uint8List>[];
+    final uploadedImageIds = <int>[];
     J? itemGeo = user['geo'] is J ? J.from(user['geo'] as J) : null;
 
     J? priceGuide;
@@ -726,52 +728,78 @@ class _ExchangeState extends State<Exchange> {
     Future<void> scan(
       BuildContext ctx,
       StateSetter refresh,
-      ImageSource source,
-    ) async {
+      ImageSource source, {
+      bool append = false,
+    }) async {
       refresh(() => scanning = true);
       try {
         final f = widget.pickPhoto != null
             ? await widget.pickPhoto!(source)
-            : await ImagePicker().pickImage(
-                source: source,
-                maxWidth: 1600,
-                                maxHeight: 1600,
-                imageQuality: 70,
-              );
+            : await ImagePicker().pickImage(source: source);
         if (!ctx.mounted || f == null) return;
         final rawBytes = await f.readAsBytes();
+        if (rawBytes.length > 50 * 1024 * 1024) {
+          throw const FormatException('Use a photo under 50 MB.');
+        }
         final bytes = base64Encode(rawBytes);
         if (!ctx.mounted) return;
         final mime = f.mimeType ?? 'image/jpeg';
-        if (bytes.length > 440000) {
-          throw const FormatException(
-            'Use a smaller photo or enter details manually.',
-          );
-        }
         refresh(() {
-          previewBytes = rawBytes;
-          uploadedImage = null;
-          uploadedImageId = null;
+          if (!append || previewBytes == null) {
+            previewBytes = rawBytes;
+            extraPhotos.clear();
+            uploadedImage = null;
+            uploadedImageId = null;
+            uploadedImageIds.clear();
+          } else if (extraPhotos.length < 2) {
+            extraPhotos.add(rawBytes);
+          }
         });
         try {
-          final up = await send('uploadImage', {'image': bytes, 'mime': mime});
+          J up;
+          if (bytes.length <= 240000) {
+            up = await send('uploadImage', {'image': bytes, 'mime': mime});
+          } else {
+            const chunkSize = 240000;
+            final total = (bytes.length / chunkSize).ceil();
+            final uploadId =
+                '${DateTime.now().microsecondsSinceEpoch}';
+            for (var i = 0; i < total; i++) {
+              final start = i * chunkSize;
+              final end = (start + chunkSize).clamp(0, bytes.length);
+              await send('uploadImageChunk', {
+                'uploadId': uploadId,
+                'index': i,
+                'total': total,
+                'data': bytes.substring(start, end),
+              });
+            }
+            up = await send('uploadImageFinish', {
+              'uploadId': uploadId,
+              'mime': mime,
+            });
+          }
           if (ctx.mounted && up['image'] is String) {
             refresh(() {
-              uploadedImage = up['image'] as String;
-              uploadedImageId = up['imageId'] as int?;
+              uploadedImage ??= up['image'] as String;
+              uploadedImageId ??= up['imageId'] as int?;
+              if (up['imageId'] is int &&
+                  !uploadedImageIds.contains(up['imageId'])) {
+                uploadedImageIds.add(up['imageId'] as int);
+              }
             });
           }
         } catch (_) {
           // Graceful fallback if mock/offline environment does not implement uploadImage.
         }
         final List<J> items;
-        if (cachedImage == bytes && cachedItems != null) {
+        if (cachedImage == bytes && cachedItems != null && !append) {
           items = cachedItems!;
         } else {
           final result = await send(
             'scan',
-            uploadedImageId != null
-                ? {'imageId': uploadedImageId}
+            uploadedImageIds.isNotEmpty
+                ? {'imageIds': uploadedImageIds}
                 : {'image': bytes, 'mime': mime},
           );
           items = (result['items'] as List).cast<J>();
@@ -872,6 +900,19 @@ class _ExchangeState extends State<Exchange> {
                               ? null
                               : () => scan(ctx, refresh, ImageSource.gallery),
                         ),
+                        if (extraPhotos.length < 2)
+                          TextButton.icon(
+                            icon: const Icon(Icons.add_a_photo_outlined),
+                            label: const Text('Add angle'),
+                            onPressed: scanning
+                                ? null
+                                : () => scan(
+                                    ctx,
+                                    refresh,
+                                    ImageSource.gallery,
+                                    append: true,
+                                  ),
+                          ),
                         TextButton.icon(
                           icon: const Icon(Icons.delete_outline),
                           label: const Text('Remove'),
@@ -879,14 +920,40 @@ class _ExchangeState extends State<Exchange> {
                               ? null
                               : () => refresh(() {
                                     previewBytes = null;
+                                    extraPhotos.clear();
                                     uploadedImage = null;
                                     uploadedImageId = null;
+                                    uploadedImageIds.clear();
                                     cachedImage = null;
                                     cachedItems = null;
                                   }),
                         ),
                       ],
                     ),
+                    if (extraPhotos.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final pBytes in extraPhotos)
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: InkWell(
+                                  onTap: () => showMemoryImage(pBytes),
+                                  child: Image.memory(
+                                    pBytes,
+                                    width: 56,
+                                    height: 56,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) =>
+                                        const Icon(Icons.image_outlined),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                   ],
                   if (scanning) ...[
                     const LinearProgressIndicator(),

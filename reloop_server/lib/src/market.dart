@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'package:bcrypt/bcrypt.dart';
 import 'package:crypto/crypto.dart';
+import 'package:image/image.dart' as img;
 import 'package:postgres/postgres.dart';
 import 'package:http/http.dart' as http;
 
@@ -132,7 +133,11 @@ Future<String> exchangeMarket(
   try {
     if (action.length > 24 ||
         payload.length >
-            (action == 'scan' || action == 'uploadImage' ? 460000 : 16000))
+            (action == 'scan' ||
+                    action == 'uploadImage' ||
+                    action == 'uploadImageChunk'
+                ? 460000
+                : 16000))
       reject('Invalid request size');
     final dynamic p;
     try {
@@ -150,6 +155,12 @@ Future<String> exchangeMarket(
       return jsonEncode(await computeRoute(p, orsKey: orsKey));
     }
     if (action == 'uploadImage') return jsonEncode(await uploadImage(p));
+    if (action == 'uploadImageChunk') {
+      return jsonEncode(await uploadImageChunk(p));
+    }
+    if (action == 'uploadImageFinish') {
+      return jsonEncode(await uploadImageFinish(p));
+    }
     if (action == 'scan') return jsonEncode(await scan(p, localKey));
     final rowsActive =
         (await pool.execute(
