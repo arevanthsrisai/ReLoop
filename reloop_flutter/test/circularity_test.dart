@@ -644,4 +644,31 @@ void main() {
       expect(find.text('1 recurring partners'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'ProfilePage opens and demo walkthrough banner can step, skip and restart',
+    (t) async {
+      await launch(t, 1280, (a, d) async {
+        if (a == 'login') return {'token': 'test'};
+        return {...snapshot('Household'), 'judging': true};
+      });
+      await tapLabel(t, 'Sign in');
+      expect(find.textContaining('Demo Guide ('), findsOneWidget);
+      await tapLabel(t, 'Next tip');
+      expect(find.textContaining('Step 2 of 3'), findsOneWidget);
+      await tapLabel(t, 'Skip');
+      expect(find.textContaining('Demo Guide ('), findsNothing);
+
+      await t.tap(find.byTooltip('My profile'));
+      await t.pumpAndSettle();
+      expect(find.text('Profile & Settings'), findsOneWidget);
+      expect(find.text('Account & Location Details'), findsOneWidget);
+      await t.drag(find.byType(ListView).last, const Offset(0, -600));
+      await t.pumpAndSettle();
+      expect(find.text('Notifications & Privacy'), findsOneWidget);
+      await tapLabel(t, 'Restart guide');
+      await t.pumpAndSettle();
+      expect(find.textContaining('Demo Guide ('), findsOneWidget);
+    },
+  );
 }

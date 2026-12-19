@@ -1,0 +1,168 @@
+part of 'main.dart';
+
+extension _DemoGuide on _ExchangeState {
+  static const _individualSteps = [
+    (
+      '1. List or scan materials with AI',
+      'Upload a photo when creating a supply listing. Groq Vision automatically identifies the material, category, estimated quantity and condition — you just confirm the real numbers before publishing.',
+    ),
+    (
+      '2. Compare prices & match buyers',
+      'ReLoop shows a competitive price range from active listings and automatically recommends matching buyers ranked by your estimated net earnings after transport costs.',
+    ),
+    (
+      '3. Negotiate & complete delivery',
+      'Send or accept purchase/selling proposals, agree on pickup or collector delivery, and confirm handover. Your Impact tab counts recovery only after completion.',
+    ),
+  ];
+
+  static const _collectorSteps = [
+    (
+      '1. Spot aggregation opportunities',
+      'ReLoop groups nearby household supply listings that can together fulfill a bulk industrial demand, showing distance, supplier payouts and expected net earnings.',
+    ),
+    (
+      '2. Choose Transportation or Aggregation',
+      'Earn a collection fee as a transporter without buying stock, or buy from multiple suppliers, consolidate the load and sell directly to an industry.',
+    ),
+    (
+      '3. Follow multi-stop routes & track impact',
+      'Inspect and adjust your pickup cluster, view the numbered route map with travel distance, confirm pickups and deliveries under Trips, and track net profit under Impact.',
+    ),
+  ];
+
+  static const _industrySteps = [
+    (
+      '1. Set up recurring material streams',
+      'In Recurring materials & partners, specify what raw materials you regularly need and what factory waste you regularly generate, along with frequency and price.',
+    ),
+    (
+      '2. Connect with compatible partners',
+      'ReLoop recommends compatible suppliers, buyers and collectors and lets you establish recurring partnerships through mutual agreement.',
+    ),
+    (
+      '3. Manage bulk supply, demand & orders',
+      'Post bulk demand requests or surplus supply, negotiate offers, coordinate collector pickups and track verified material recovery in Impact.',
+    ),
+  ];
+
+  bool get showDemoGuide => simulation || judging;
+
+  void restartDemoGuide() {
+    updateState(() {
+      _demoGuideDismissed = false;
+      _demoGuideStep = 0;
+    });
+  }
+
+  Widget demoTip(String title, String explanation) {
+    if (!showDemoGuide) return const SizedBox.shrink();
+    return Tooltip(
+      message: explanation,
+      child: IconButton(
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+        icon: Icon(
+          Icons.help_outline,
+          size: 18,
+          color: forest.withValues(alpha: 0.8),
+        ),
+        tooltip: title,
+        onPressed: () {
+          showDialog<void>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Row(
+                children: [
+                  const Icon(Icons.lightbulb_outline, color: forest, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(title, style: const TextStyle(fontSize: 17))),
+                ],
+              ),
+              content: Text(explanation),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Got it'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget demoWalkthroughBanner() {
+    if (!showDemoGuide || _demoGuideDismissed) return const SizedBox.shrink();
+    final role = '${user['role'] ?? 'Household'}';
+    final steps = role == 'Collector'
+        ? _collectorSteps
+        : role == 'Industry'
+        ? _industrySteps
+        : _individualSteps;
+    final idx = _demoGuideStep.clamp(0, steps.length - 1);
+    final current = steps[idx];
+
+    return Card(
+      color: mint.withValues(alpha: 0.55),
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.explore_outlined, size: 18, color: forest),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Demo Guide (${role == 'Household' ? 'Individual' : role}) · Step ${idx + 1} of ${steps.length}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: forest,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => updateState(() => _demoGuideDismissed = true),
+                  child: const Text('Skip'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              current.$1,
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+            ),
+            const SizedBox(height: 4),
+            Text(current.$2, style: const TextStyle(fontSize: 13.5)),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                if (idx > 0)
+                  TextButton(
+                    onPressed: () => updateState(() => _demoGuideStep = idx - 1),
+                    child: const Text('Back'),
+                  ),
+                const Spacer(),
+                if (idx < steps.length - 1)
+                  FilledButton.tonal(
+                    onPressed: () => updateState(() => _demoGuideStep = idx + 1),
+                    child: const Text('Next tip'),
+                  )
+                else
+                  FilledButton(
+                    onPressed: () => updateState(() => _demoGuideDismissed = true),
+                    child: const Text('Finish guide'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

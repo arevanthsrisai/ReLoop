@@ -74,6 +74,13 @@ String text(J p, String k, {int max = 100}) {
   return v.trim();
 }
 
+String optText(J p, String k, {int max = 160}) {
+  final v = p[k];
+  if (v == null) return '';
+  if (v is! String || v.length > max) reject('Check $k');
+  return v.trim();
+}
+
 int amount(J p, String k) {
   final n = p[k];
   if (n is! int || n < 1 || n > 1000000)
@@ -105,7 +112,21 @@ J initial() => {
   'orders': [],
 };
 J profile(J u) => {
-  for (final k in ['name', 'role', 'id', 'location']) k: u[k],
+  for (final k in [
+    'name',
+    'role',
+    'id',
+    'location',
+    'email',
+    'phone',
+    'avatar',
+    'vehicle',
+    'vehicleCapacity',
+    'serviceAreas',
+    'bio',
+    'prefs',
+  ])
+    if (u[k] != null) k: u[k],
   if (u['geo'] != null) 'geo': u['geo'],
 };
 final _authAttempts = <String, List<DateTime>>{};
@@ -876,6 +897,64 @@ J apply(J s, String action, J p) {
       'location': location,
       if (profGeo != null) 'geo': profGeo,
     });
+    if (p.containsKey('phone')) {
+      final phone = optText(p, 'phone', max: 30);
+      if (phone.isEmpty) {
+        user.remove('phone');
+      } else {
+        user['phone'] = phone;
+      }
+    }
+    if (p.containsKey('bio')) {
+      final bio = optText(p, 'bio', max: 300);
+      if (bio.isEmpty) {
+        user.remove('bio');
+      } else {
+        user['bio'] = bio;
+      }
+    }
+    if (p['removeAvatar'] == true) {
+      user.remove('avatar');
+    } else if (p['avatar'] is String) {
+      final av = (p['avatar'] as String).trim();
+      if (av.startsWith('db:') && av.length > 3) {
+        user['avatar'] = av;
+      } else if (av.isEmpty) {
+        user.remove('avatar');
+      }
+    }
+    if (p.containsKey('vehicle')) {
+      final v = optText(p, 'vehicle', max: 80);
+      if (v.isEmpty) {
+        user.remove('vehicle');
+      } else {
+        user['vehicle'] = v;
+      }
+    }
+    if (p.containsKey('vehicleCapacity')) {
+      final cap = num.tryParse('${p['vehicleCapacity'] ?? ''}');
+      if (cap != null && cap > 0) {
+        user['vehicleCapacity'] = cap;
+      } else {
+        user.remove('vehicleCapacity');
+      }
+    }
+    if (p.containsKey('serviceAreas')) {
+      final areas = optText(p, 'serviceAreas', max: 160);
+      if (areas.isEmpty) {
+        user.remove('serviceAreas');
+      } else {
+        user['serviceAreas'] = areas;
+      }
+    }
+    if (p['prefs'] is Map) {
+      final rawPrefs = J.from(p['prefs'] as Map);
+      user['prefs'] = {
+        'notifyOffers': rawPrefs['notifyOffers'] != false,
+        'notifyOrders': rawPrefs['notifyOrders'] != false,
+        'approxPublicLocation': rawPrefs['approxPublicLocation'] != false,
+      };
+    }
   }
   String due(String cadence) {
     if (cadence == 'Weekly')

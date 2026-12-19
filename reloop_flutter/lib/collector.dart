@@ -347,6 +347,7 @@ extension _Collector on _ExchangeState {
       'Opportunities',
       'Bridge household supply and bulk industrial demand, or claim ordinary pickup requests.',
       [
+        demoWalkthroughBanner(),
         if (loadingOpportunities) const LinearProgressIndicator(),
         Wrap(
           spacing: 12,
@@ -382,6 +383,13 @@ extension _Collector on _ExchangeState {
                 onPressed: loadCollectorOpportunities,
                 icon: const Icon(Icons.refresh),
                 label: const Text('Refresh opportunities'),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: demoTip(
+                'Material Aggregation',
+                'ReLoop combines multiple nearby household supply listings into one bulk load to fulfill an industrial demand. You can earn a fee as a transporter or buy and resell the consolidated load.',
               ),
             ),
           ],

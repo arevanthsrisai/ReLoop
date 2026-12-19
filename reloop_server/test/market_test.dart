@@ -486,4 +486,41 @@ void main() {
       expect(done['orders'].length, 2);
     },
   );
+
+  test(
+    'extended profile persists phone, bio, avatar, collector fields and preferences',
+    () {
+      final updated = act(c, 'profile', {
+        'name': 'Raju Logistics',
+        'location': 'Madhapur',
+        'phone': '+91 9876543210',
+        'bio': 'Daily cardboard and plastic pickup',
+        'avatar': 'db:12',
+        'vehicle': 'Tata Ace',
+        'vehicleCapacity': 750,
+        'serviceAreas': 'Madhapur, Kondapur',
+        'prefs': {
+          'notifyOffers': true,
+          'notifyOrders': false,
+          'approxPublicLocation': true,
+        },
+      });
+      final u = updated['user'] as Map;
+      expect(u['name'], 'Raju Logistics');
+      expect(u['phone'], '+91 9876543210');
+      expect(u['bio'], 'Daily cardboard and plastic pickup');
+      expect(u['avatar'], 'db:12');
+      expect(u['vehicle'], 'Tata Ace');
+      expect(u['vehicleCapacity'], 750);
+      expect(u['serviceAreas'], 'Madhapur, Kondapur');
+      expect((u['prefs'] as Map)['notifyOrders'], isFalse);
+
+      final cleared = act(c, 'profile', {
+        'name': 'Raju Logistics',
+        'location': 'Madhapur',
+        'removeAvatar': true,
+      });
+      expect((cleared['user'] as Map).containsKey('avatar'), isFalse);
+    },
+  );
 }

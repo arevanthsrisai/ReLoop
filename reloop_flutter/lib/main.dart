@@ -21,6 +21,8 @@ part 'discover.dart';
 part 'collector.dart';
 part 'recurring.dart';
 part 'location.dart';
+part 'profile.dart';
+part 'demo_guide.dart';
 
 const qualities = ['Mixed', 'Sorted', 'Ready'];
 const methods = [
@@ -159,6 +161,8 @@ class _ExchangeState extends State<Exchange> {
 
   final searches = <String, String>{};
   int searchEpoch = 0;
+  bool _demoGuideDismissed = false;
+  int _demoGuideStep = 0;
   void resetFilters() {
     searchEpoch++;
     searches.clear();
@@ -1077,12 +1081,22 @@ class _ExchangeState extends State<Exchange> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               if (priceGuide!['sufficient'] == true) ...[
-                                Text(
-                                  'Competitive range: ₹${priceGuide!['minPrice']} – ₹${priceGuide!['maxPrice']}/$sellingUnit · Suggested: ₹${priceGuide!['suggestedPrice']}/$sellingUnit',
-                                  style: const TextStyle(
-                                    color: forest,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        'Competitive range: ₹${priceGuide!['minPrice']} – ₹${priceGuide!['maxPrice']}/$sellingUnit · Suggested: ₹${priceGuide!['suggestedPrice']}/$sellingUnit',
+                                        style: const TextStyle(
+                                          color: forest,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    demoTip(
+                                      'Competitive Pricing',
+                                      'ReLoop checks active supply listings and demand offers for this material and condition to suggest a fair market price range.',
+                                    ),
+                                  ],
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
@@ -2028,6 +2042,7 @@ class _ExchangeState extends State<Exchange> {
               ),
             ),
           if (publicMarket && offers.isNotEmpty) quickActions(),
+          demoWalkthroughBanner(),
           if (publicMarket &&
               !ownOnly &&
               !ordersExist &&
@@ -2493,10 +2508,19 @@ class _ExchangeState extends State<Exchange> {
           : 'Only confirmed deliveries count. Savings compare quotes with an illustrative ₹180 per separate pickup.',
       [
         if (replay)
-          FilledButton.icon(
-            onPressed: () => transact('replay', {}),
-            icon: const Icon(Icons.replay),
-            label: const Text('Repeat PET demo'),
+          Row(
+            children: [
+              FilledButton.icon(
+                onPressed: () => transact('replay', {}),
+                icon: const Icon(Icons.replay),
+                label: const Text('Repeat PET demo'),
+              ),
+              const SizedBox(width: 6),
+              demoTip(
+                'Confirmed Impact Tracking',
+                'ReLoop only counts earnings, spending and environmental recovery after a handover/delivery is confirmed — pending proposals are never counted as completed impact.',
+              ),
+            ],
           ),
         if (isIndividual) ...[
           ...responsiveRows([
@@ -2618,10 +2642,27 @@ class _ExchangeState extends State<Exchange> {
           onPressed: () => update('snapshot'),
           icon: const Icon(Icons.refresh),
         ),
+        if (MediaQuery.sizeOf(context).width >= 480)
+          IconButton(
+            tooltip: 'My profile',
+            onPressed: openProfile,
+            icon: user['avatar'] is String && (user['avatar'] as String).isNotEmpty
+                ? CircleAvatar(
+                    radius: 13,
+                    backgroundImage: NetworkImage(
+                      lotImageUrl(user['avatar'] as String, thumb: true)!,
+                    ),
+                  )
+                : const Icon(Icons.person_outline),
+          ),
         PopupMenuButton<String>(
           tooltip: 'Profile',
           icon: const Icon(Icons.account_circle_outlined),
-          onSelected: (x) => x == 'recurring' ? openRecurring() : x == 'pet'
+          onSelected: (x) => x == 'view_profile'
+              ? openProfile()
+              : x == 'recurring'
+              ? openRecurring()
+              : x == 'pet'
               ? run(() async {
                   final next = await send('seed', {'demo': true});
                   demo = true;
@@ -2639,6 +2680,10 @@ class _ExchangeState extends State<Exchange> {
               child: Text(
                 "${user['name']}\n${user['role']} · ${user['location']}",
               ),
+            ),
+            const PopupMenuItem(
+              value: 'view_profile',
+              child: Text('Profile & settings'),
             ),
             if (user['role'] == 'Industry') const PopupMenuItem(value:'recurring',child:Text('Recurring materials & partners')),
             if (state['locked'] != true && !simulation)
