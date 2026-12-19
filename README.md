@@ -2,6 +2,11 @@
 
 ReLoop pools small recyclable lots to fill an industrial order and compares shared transport against separate pickups. Flutter Web uses the generated Serverpod client. Serverpod runs on Serverpod Cloud, with a restricted PostgreSQL role on Neon.
 
+## Shared judging workspace
+The dedicated demo logins are restricted on the server to one simulated market. The designated household opens there by default; Live switches to real data. Household → incoming offers, history and buyer opportunities. Industry → Demand → 100 kg PET → Match suppliers → accept a quote. Transport → Orders → confirm pickup. Industry → confirm delivery. Impact shows a simulated passport. Do not mix these numbers with real results. Listing artwork is illustrative.
+
+The transaction-safe, one-time seed in reloop_server/tool/seed.py requires DEMO_OWNER, DEMO_PASSWORD and NEON_URL in the process environment. It refuses existing demo email collisions. Re-running never resets credentials or consumed inventory. Only configure NVIDIA_VERIFIED_VISION_MODEL after a successful independent image test. Each enabled hosted model has at most two requests with 12-second timeouts. If none responds, the embedded classifier and editable form remain available.
+
 ## Judge walkthrough
 1. Register with a test email and password. Use **PET demo** for private data and access to all three roles. Live posts remain separate.
 2. Under Supply → List material, try a clear bottle photo. Check the resin code yourself: NVIDIA Nemotron suggests a material, probable subtype, condition, recovery methods, title and description. Confirm or correct the fields; an image cannot establish polymer chemistry. Suggestions are editable. Use manual entry if inference fails. Post an unrelated material to keep the PET example intact.

@@ -12,6 +12,9 @@ const kinds = [
   'PET',
   'HDPE',
   'Plastic',
+  'Wood',
+  'Textiles',
+  'Reusable',
   'Metal',
   'Other',
   'Glass',
@@ -40,6 +43,10 @@ class _ExchangeState extends State<Exchange> {
   String token = '', filter = 'All', role = 'Household';
   bool register = true, busy = false, demo = false;
   J state = {};
+  bool live = false;
+  bool get judging => state['judging'] == true;
+  bool get buyer => ['Industry', 'Recycler'].contains(user['role']);
+  bool get carrier => ['Transporter', 'Collector'].contains(user['role']);
   final email = TextEditingController(),
       password = TextEditingController(),
       name = TextEditingController(),
@@ -69,7 +76,7 @@ class _ExchangeState extends State<Exchange> {
     final result = jsonDecode(
       await api!.market.exchange(
         action,
-        jsonEncode({'token': token, 'demo': demo, ...data}),
+        jsonEncode({'token': token, 'demo': demo, 'live': live, ...data}),
       ),
     );
     if (result['error'] != null) throw FormatException(result['error']);
@@ -510,6 +517,7 @@ class _ExchangeState extends State<Exchange> {
     String label,
     String detail, {
     Widget? button,
+    String? image,
     IconData icon = Icons.recycling,
   }) => Card(
     margin: const EdgeInsets.only(bottom: 12),
@@ -518,10 +526,22 @@ class _ExchangeState extends State<Exchange> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          CircleAvatar(
-            backgroundColor: const Color(0xffe5f4dd),
-            child: Icon(icon, color: forest),
-          ),
+          if (image != null)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Image.network(
+                Uri.base.resolve('/lots/$image.png').toString(),
+                width: MediaQuery.sizeOf(context).width < 520 ? 52 : 94,
+                fit: BoxFit.cover,
+                semanticLabel: 'Material illustration',
+                errorBuilder: (_, e, t) => const Icon(Icons.recycling),
+              ),
+            )
+          else
+            CircleAvatar(
+              backgroundColor: const Color(0xffe5f4dd),
+              child: Icon(icon, color: forest),
+            ),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
@@ -559,6 +579,74 @@ class _ExchangeState extends State<Exchange> {
       heading,
       hint,
       [
+        if (supply && judging) ...[
+          tile(
+            'Your collection board',
+            "${user['location']}  •  ${user['role']}\n${(state['history'] as List).where((v) => v['kg'] > 0).length} active lots  ·  ${(state['offers'] as List).where((v) => v['status'] == 'Pending').length} pending offers",
+            icon: Icons.home_outlined,
+          ),
+          if ((state['offers'] as List).isNotEmpty)
+            ExpansionTile(
+              initiallyExpanded: true,
+              title: Text(buyer ? 'Sent offers' : 'Incoming offers'),
+              children: [
+                for (final o in state['offers'])
+                  tile(
+                    "${o['title']} · ₹${o['price']}/kg",
+                    "${o['name']} • ${o['kg']} kg • ${o['status']}",
+                    button:
+                        o['status'] == 'Pending' && o['seller'] == user['id']
+                        ? Wrap(
+                            children: [
+                              for (final yes in [true, false])
+                                TextButton(
+                                  onPressed: () => update('decideOffer', {
+                                    'offerId': o['id'],
+                                    'shortlist': yes,
+                                  }),
+                                  child: Text(yes ? 'Shortlist' : 'Decline'),
+                                ),
+                            ],
+                          )
+                        : null,
+                  ),
+              ],
+            ),
+          if ((state['history'] as List).isNotEmpty)
+            ExpansionTile(
+              title: const Text('My listing history'),
+              children: [
+                for (final h in state['history'])
+                  tile(
+                    h['listingTitle'] ?? h['material'],
+                    "${h['originalKg'] ?? h['kg']} kg listed  ·  ${h['kg']} kg available",
+                    image: h['image'],
+                  ),
+              ],
+            ),
+          if (!buyer)
+            ExpansionTile(
+              title: const Text('Buyer opportunities'),
+              children: [
+                for (final d in state['demands'])
+                  if ((state['history'] as List).any(
+                    (v) =>
+                        v['kg'] > 0 &&
+                        v['material'] == d['material'] &&
+                        v['price'] <= d['price'],
+                  ))
+                    tile(
+                      "${d['material']} · ${d['kg']} kg",
+                      "${d['name']} • ${d['location']} • ₹${d['price']}/kg",
+                      button: TextButton(
+                        onPressed: () => match(d),
+                        child: const Text('View collection'),
+                      ),
+                    ),
+              ],
+            ),
+          const SizedBox(height: 16),
+        ],
         if (supply)
           dropdown(
             ['All', ...kinds],
@@ -575,12 +663,13 @@ class _ExchangeState extends State<Exchange> {
           trip
               ? tile(
                   "${v['name']} · ₹${v['cost']}",
-                  "To ${v['location']} · ${v['capacity']} kg available · ${v['km']} km estimated detour",
+                  "${v['origin'] ?? 'Pickup'} → ${v['location']} · ${v['capacity']} kg available · ${v['km']} km estimated detour",
                   icon: Icons.local_shipping_outlined,
                 )
               : tile(
                   "${v['listingTitle'] ?? v['material']}  ·  ${v['kg']} kg",
                   "${v['name']} • ${v['location']}\n₹${v['price']}/kg  ${v['description'] ?? ''}\n${[if (v['listingTitle'] != null) v['material'], v['probableSubtype'], v['visibleCondition'], ...?(v['suggestedRecoveryMethods'] as List?)].whereType<String>().join(' · ')}",
+                  image: v['image'],
                   button: supply
                       ? null
                       : TextButton.icon(
@@ -590,8 +679,7 @@ class _ExchangeState extends State<Exchange> {
                         ),
                 ),
       ],
-      action:
-          demo || supply || user['role'] == (trip ? 'Transporter' : 'Industry')
+      action: demo || supply || (trip ? carrier : buyer)
           ? FilledButton.icon(
               onPressed: () => create(type),
               icon: const Icon(Icons.add),
@@ -611,18 +699,29 @@ class _ExchangeState extends State<Exchange> {
     );
     return LoopShell(
       actions: [
-        TextButton(
-          onPressed: () => run(() async {
-            final target = !demo;
-            final data = await send(target ? 'seed' : 'snapshot', {
-              'demo': target,
-            });
-            demo = target;
-            filter = 'All';
-            state = data;
-          }),
-          child: Text(demo ? 'Exit demo' : 'PET demo'),
-        ),
+        if (state['host'] == true && !demo)
+          TextButton(
+            onPressed: () => run(() async {
+              final next = !live;
+              state = await send('snapshot', {'live': next});
+              live = next;
+              filter = 'All';
+            }),
+            child: Text(live ? 'Judging' : 'Live'),
+          ),
+        if (state['locked'] != true && !judging)
+          TextButton(
+            onPressed: () => run(() async {
+              final target = !demo;
+              final data = await send(target ? 'seed' : 'snapshot', {
+                'demo': target,
+              });
+              demo = target;
+              filter = 'All';
+              state = data;
+            }),
+            child: Text(demo ? 'Exit demo' : 'PET demo'),
+          ),
         IconButton(
           tooltip: 'Refresh',
           onPressed: () => update('snapshot'),
@@ -636,6 +735,7 @@ class _ExchangeState extends State<Exchange> {
             token = '';
             demo = false;
             register = false;
+            live = false;
             filter = 'All';
           }),
           itemBuilder: (_) => [
@@ -678,12 +778,15 @@ class _ExchangeState extends State<Exchange> {
             tile(
               "#${o['id']} · ${o['status']}",
               "${o['material']} · ${o['kg']} kg → ${o['location']}\n${o['trip']} · ₹${o['cost']}",
-              button: o['status'] == 'Accepted' && o['carrier'] == user['id']
+              button:
+                  o['status'] == 'Accepted' &&
+                      (o['carrier'] == user['id'] || judging && carrier)
                   ? TextButton(
                       onPressed: () => update('pickup', {'orderId': o['id']}),
                       child: const Text('Confirm pickup'),
                     )
-                  : o['status'] == 'Collected' && o['owner'] == user['id']
+                  : o['status'] == 'Collected' &&
+                        (o['owner'] == user['id'] || judging && buyer)
                   ? TextButton(
                       onPressed: () => update('deliver', {'orderId': o['id']}),
                       child: const Text('Confirm delivery'),
@@ -693,7 +796,9 @@ class _ExchangeState extends State<Exchange> {
         ]),
         page(
           'Impact',
-          'Only confirmed deliveries count. Savings compare quotes with an illustrative ₹180 per separate pickup.',
+          judging
+              ? 'Simulated orders only. These are not real environmental achievements.'
+              : 'Only confirmed deliveries count. Savings compare quotes with an illustrative ₹180 per separate pickup.',
           [
             tile(
               '$kg kg delivered',
@@ -714,6 +819,24 @@ class _ExchangeState extends State<Exchange> {
   @override
   Widget build(BuildContext context) => Column(
     children: [
+      if (judging)
+        const Material(
+          color: forest,
+          child: SafeArea(
+            bottom: false,
+            child: SizedBox(
+              width: double.infinity,
+              child: Padding(
+                padding: EdgeInsets.all(7),
+                child: Text(
+                  'JUDGING DEMO  /  Simulated trades, impact and images',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white, fontSize: 12),
+                ),
+              ),
+            ),
+          ),
+        ),
       if (demo)
         const Material(
           color: forest,
