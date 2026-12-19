@@ -35,7 +35,10 @@ extension _Discover on _ExchangeState {
   List<J> varied(Iterable<J> rows, String key) {
     final seen = <String>{};
     final first = <J>[], rest = <J>[];
-    for (final row in rows) {
+    for (final row in [
+      ...rows.where((r) => r['catalog'] != null),
+      ...rows.where((r) => r['catalog'] == null),
+    ]) {
       final subject = key == 'trips' ? row['name'] : row['material'];
       (seen.add('$subject') ? first : rest).add(row);
     }
@@ -168,13 +171,13 @@ extension _Discover on _ExchangeState {
         ? '${row['capacity']} kg available · ₹${row['cost']}'
         : supply
         ? "${row['listingTitle'] ?? row['material']} · ${row['kg']} kg"
-        : "${row['material']} wanted · ${row['kg']} kg";
+        : "${categoryOf(row['material'])} wanted · ${row['kg']} kg";
     final text = trip
         ? "${row['origin'] ?? 'Pickup'} → ${row['location']}"
         : "${row['location']} · ₹${row['price']}/kg";
     return tile(
       title,
-      '${organisation(row)}\n$text',
+      '${organisation(row)}\n$text${trip ? '' : ' · ${categoryOf(row['material'])}'}',
       image: row['image'],
       icon: trip ? Icons.local_shipping_outlined : Icons.factory_outlined,
       button: TextButton(
@@ -310,12 +313,16 @@ extension _Discover on _ExchangeState {
   }
 
   void showBuyers(String material) {
-    final matches = items(
-      state,
-      'demands',
-    ).where((x) => x['material'] == material && (simulation || !mine(x)));
+    final matches = items(state, 'demands').where(
+      (x) =>
+          categoryOf(x['material']) == categoryOf(material) &&
+          (simulation || !mine(x)),
+    );
     final simulated = publicMarket
-        ? items(examples, 'demands').where((x) => x['material'] == material)
+        ? items(
+            examples,
+            'demands',
+          ).where((x) => categoryOf(x['material']) == categoryOf(material))
         : <J>[];
     showDialog<void>(
       context: context,

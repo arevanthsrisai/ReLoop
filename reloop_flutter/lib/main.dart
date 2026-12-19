@@ -25,20 +25,37 @@ const methods = [
 
 typedef J = Map<String, dynamic>;
 const kinds = [
-  'PET',
-  'HDPE',
-  'Plastic',
-  'Wood',
+  'Floral Waste',
+  'Agricultural Waste',
+  'Waste Oils',
   'Textiles',
-  'Reusable',
-  'Metal',
-  'Other',
+  'Plastics',
+  'Paper & Cardboard',
+  'E-Waste',
+  'Metals',
   'Glass',
-  'Aluminium',
-  'Steel',
-  'Paper',
-  'Cardboard',
+  'Wood Waste',
+  'Construction Waste',
+  'Need Repairs',
+  'Industrial Byproducts',
+  'Miscellaneous',
 ];
+String categoryOf(dynamic material) =>
+    const {
+      'PET': 'Plastics',
+      'HDPE': 'Plastics',
+      'Plastic': 'Plastics',
+      'Paper': 'Paper & Cardboard',
+      'Cardboard': 'Paper & Cardboard',
+      'Metal': 'Metals',
+      'Steel': 'Metals',
+      'Aluminium': 'Metals',
+      'Reusable': 'Need Repairs',
+      'Reusable Goods': 'Need Repairs',
+      'Wood': 'Wood Waste',
+      'Other': 'Miscellaneous',
+    }[material] ??
+    (kinds.contains(material) ? material as String : 'Miscellaneous');
 void main() => runApp(
   MaterialApp(
     title: 'ReLoop',
@@ -608,7 +625,9 @@ class _ExchangeState extends State<Exchange> {
     final hub = TextEditingController(), delivery = TextEditingController();
     final details = GlobalKey<FormState>();
     final extra = <String, dynamic>{};
-    String mat = material ?? 'PET', msg = '', cadence = 'Once';
+    String mat = material == null ? 'Plastics' : categoryOf(material),
+        msg = '',
+        cadence = 'Once';
     bool scanning = false, allowFallback = false, localOnly = false;
     String grade = supply ? 'Mixed' : 'Any', plan = 'Auto';
     Future<void> scan(
@@ -641,8 +660,10 @@ class _ExchangeState extends State<Exchange> {
           'mime': mime,
         });
         if (!ctx.mounted) return;
-        final known = kinds.contains(result['materialCategory']);
-        mat = known ? result['materialCategory'] : 'Other';
+        final known =
+            result['materialCategory'] != null &&
+            result['materialCategory'] != 'Unknown';
+        mat = known ? categoryOf(result['materialCategory']) : 'Miscellaneous';
         listingTitle.text = result['listingTitle'] ?? '';
         subtype.text = result['probableSubtype'] ?? '';
         condition.text = result['visibleCondition'] ?? '';
@@ -651,7 +672,7 @@ class _ExchangeState extends State<Exchange> {
         );
         desc.text = result['description'] ?? '';
         msg =
-            "Source: ${result['source'] ?? 'not reported'}. ${known ? 'Check the suggestion' : 'Material uncertain. Try a brighter photo of one item, or choose Other'} and correct the fields below before publishing.${!known || mat == 'Plastic' || guided ? ' For bottles, use PET only for marking 1, HDPE for 2. Otherwise keep Plastic if confirmed.' : ''}";
+            "Source: ${result['source'] ?? 'not reported'}. ${known ? 'Check the suggestion' : 'Material uncertain. Try a brighter photo of one item, or choose Miscellaneous'} and correct the fields below before publishing.${!known || mat == 'Plastics' || guided ? ' For bottles, use PET only for marking 1, HDPE for 2. Otherwise keep Plastic if confirmed.' : ''}";
       } on FormatException catch (e) {
         msg = e.message;
       } catch (_) {
@@ -965,7 +986,7 @@ class _ExchangeState extends State<Exchange> {
                         ...extra,
                         'requestId': DateTime.now().microsecondsSinceEpoch
                             .toString(),
-                        'material': mat,
+                        'material': guided && mat == 'Plastics' ? 'PET' : mat,
                         if (supply) 'quality': grade,
                         if (!supply && !trip) ...{
                           'minQuality': grade,
@@ -1382,9 +1403,8 @@ class _ExchangeState extends State<Exchange> {
               (k) => (v[k] ?? '').toString().toLowerCase().contains(query),
             )) &&
         (!ownOnly || mine(v)) &&
-        (!supply ||
-            ((filter == 'All' || v['material'] == filter) &&
-                (hubFilter.isEmpty || v['hub'] == hubFilter)));
+        (trip || filter == 'All' || categoryOf(v['material']) == filter) &&
+        (!supply || hubFilter.isEmpty || v['hub'] == hubFilter);
     final rows = (state[key] as List).reversed.where(matches);
     final samples = publicMarket && !ownOnly
         ? varied(items(examples, key).where(matches), key)
@@ -1516,7 +1536,7 @@ class _ExchangeState extends State<Exchange> {
                   ),
                 ),
               ),
-            if (supply) ...[
+            if (!trip) ...[
               SizedBox(
                 width: 210,
                 child: dropdown(
@@ -1524,13 +1544,13 @@ class _ExchangeState extends State<Exchange> {
                   filter,
                   'Filter by material',
                   (v) => setState(() {
-                    pages.remove('supplies');
-                    pages.remove('examplessupplies');
+                    pages.remove(key);
+                    pages.remove('examples$key');
                     filter = v;
                   }),
                 ),
               ),
-              if (hubs.isNotEmpty || hubFilter.isNotEmpty)
+              if (supply && (hubs.isNotEmpty || hubFilter.isNotEmpty))
                 SizedBox(
                   width: 210,
                   child: dropdown(

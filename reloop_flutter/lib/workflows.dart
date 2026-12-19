@@ -3,7 +3,9 @@ part of 'main.dart';
 String estimate(List supplies, String material, int? kg) {
   final prices = [
     for (final lot in supplies)
-      if (lot['material'] == material && lot['kg'] > 0 && lot['price'] > 0)
+      if (categoryOf(lot['material']) == categoryOf(material) &&
+          lot['kg'] > 0 &&
+          lot['price'] > 0)
         lot['price'] as int,
   ]..sort();
   if (prices.isEmpty) return 'No active $material asking prices yet.';

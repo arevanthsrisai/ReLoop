@@ -297,7 +297,7 @@ void main() {
       'handlingCost',
       'scheduledAt',
     ]) {
-      expect(calls.last.$2[key], hub[key]);
+      expect(calls.last.$2[key], key == 'material' ? 'Floral Waste' : hub[key]);
     }
   });
   testWidgets(

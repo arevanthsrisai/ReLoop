@@ -92,7 +92,7 @@ void main() {
       );
       Future<void> tap(String label) async {
         final f = find.text(label).last;
-        await t.ensureVisible(f);
+        await Scrollable.ensureVisible(t.element(f), alignment: 0.5);
         await t.pumpAndSettle();
         await t.tap(f);
         await t.pumpAndSettle();
@@ -123,6 +123,8 @@ void main() {
       expect(calls.last.$2['tripId'], -1);
       expect(calls.last.$2['pickupCost'], 75);
       expect(find.text('Order booked. See Orders for pickup.'), findsOneWidget);
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
       await tap('Match suppliers');
       await tap('Book delivery');
       expect(calls.last.$2['tripId'], -2);
@@ -273,11 +275,11 @@ void main() {
       expect(source, ImageSource.camera);
       expect(find.textContaining('Source: ReLoop classifier'), findsOneWidget);
       await tapLabel(t, 'Glass');
-      await tapLabel(t, 'Steel');
+      await tapLabel(t, 'Metals');
       await t.enterText(find.byType(TextField).at(0), '5');
       await t.enterText(find.byType(TextField).at(1), '10');
       await tapLabel(t, 'Publish');
-      expect(posted?['material'], 'Steel');
+      expect(posted?['material'], 'Metals');
       expect(posted?['requestId'], isA<String>());
     },
   );

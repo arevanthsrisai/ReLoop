@@ -74,6 +74,24 @@ Future<J> _marketRows(String action, J p) => pool.runTx((tx) async {
         parameters: {'scope': scope},
       );
     }
+    // Copy the marked catalog once under the private workspace lock. The source
+    // stays read-only; local ownership permits single-user demo interactions.
+    if (!readonly &&
+        action == 'snapshot' &&
+        p['cityDemo'] == true &&
+        scope == -1000 - user!['id']) {
+      await tx.execute(
+        Sql.named(
+          r'''WITH batch AS MATERIALIZED (SELECT nextval('public.rl_block') start_id
+       WHERE EXISTS(SELECT 1 FROM public.rl_workspace WHERE scope=-308 AND meta->>'catalog'='hyderabad14-v1')
+       AND NOT EXISTS(SELECT 1 FROM public.rl_record WHERE scope=@scope AND body->>'catalog'='hyderabad14-v1')),
+       copies AS (SELECT start_id+row_number() OVER(ORDER BY id)-1 id_new,kind,body FROM batch CROSS JOIN public.rl_record
+          WHERE scope=-308 AND body->>'catalog'='hyderabad14-v1')
+       INSERT INTO public.rl_record(id,scope,kind,body) SELECT id_new,@scope,kind,body||jsonb_build_object('id',id_new,'scope',CAST(@scope AS bigint),'catalogOwner',body->'owner','owner',CAST(@uid AS bigint)) FROM copies''',
+        ),
+        parameters: {'scope': scope, 'uid': user['id']},
+      );
+    }
     final records = await tx.execute(
       Sql.named(
         '''SELECT kind,body::text FROM public.rl_record WHERE scope=@scope

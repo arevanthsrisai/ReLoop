@@ -34,6 +34,20 @@ final pool = Pool.withEndpoints(
   ),
 );
 const materials = [
+  ...[
+    'Floral Waste',
+    'Agricultural Waste',
+    'Waste Oils',
+    'Plastics',
+    'Paper & Cardboard',
+    'E-Waste',
+    'Metals',
+    'Wood Waste',
+    'Construction Waste',
+    'Need Repairs',
+    'Industrial Byproducts',
+    'Miscellaneous',
+  ],
   'PET',
   'HDPE',
   'Plastic',
@@ -225,7 +239,9 @@ J apply(J s, String action, J p) {
         'password': BCrypt.hashpw(pw, BCrypt.gensalt(logRounds: 10)),
       };
       users.add(u);
-    } else if (u == null || !BCrypt.checkpw(pw, u['password'])) {
+    } else if (u == null ||
+        u['demoFixture'] != null ||
+        !BCrypt.checkpw(pw, u['password'])) {
       reject('Invalid sign-in details');
     }
     if (s['judging26']?['host'] != null &&
