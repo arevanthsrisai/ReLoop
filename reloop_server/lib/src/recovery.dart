@@ -145,10 +145,16 @@ J _metrics(List orders, int uid) {
       personalPurchasedKg = 0,
       personalCompletedSales = 0,
       personalCompletedPurchases = 0,
-      personalRecoveredKg = 0;
+      personalRecoveredKg = 0,
+      collectorRevenue = 0,
+      collectorExpenses = 0,
+      collectorTransportedKg = 0,
+      collectorCompleted = 0;
   double carbon = 0, personalCo2 = 0;
   final personalSoldByMaterial = <String, int>{};
   final personalPurchasedByMaterial = <String, int>{};
+  final collectorByMaterial = <String, int>{};
+  final collectorBuyerCounts = <String, int>{};
   for (final J o in orders) {
     if (['Collected', 'Delivered', 'Rejected'].contains(o['status']))
       collected +=
@@ -165,6 +171,24 @@ J _metrics(List orders, int uid) {
     members.addAll([o['owner'], o['carrier']]);
     if (o['carrier'] == uid && (o['tripId'] ?? -1) > 0)
       earnings += o['cost'] as int;
+    if (o['carrier'] == uid) {
+      collectorCompleted++;
+      collectorTransportedKg += kg;
+      final mat = _categoryOf(o['material']);
+      collectorByMaterial[mat] = (collectorByMaterial[mat] ?? 0) + kg;
+      final bName = (o['name'] ?? 'Buyer #${o['owner']}').toString();
+      collectorBuyerCounts[bName] = (collectorBuyerCounts[bName] ?? 0) + 1;
+      if (o['collectorModel'] == 'aggregation') {
+        final spread =
+            ((o['industryPayment'] as int?) ?? 0) -
+            ((o['supplierPayments'] as int?) ?? _value(o));
+        collectorRevenue += spread;
+        collectorExpenses += (o['operatingCost'] as int?) ?? 0;
+      } else if ((o['tripId'] ?? -1) != -1 && (o['tripId'] ?? -1) != -2) {
+        collectorRevenue += o['cost'] as int? ?? 0;
+        collectorExpenses += (o['operatingCost'] as int?) ?? 0;
+      }
+    }
     final isBuyer = o['owner'] == uid || o['buyerId'] == uid;
     if (isBuyer) {
       personalCompletedPurchases++;
@@ -223,6 +247,17 @@ J _metrics(List orders, int uid) {
       'co2Kg': double.parse(personalCo2.toStringAsFixed(2)),
       'soldByMaterial': personalSoldByMaterial,
       'purchasedByMaterial': personalPurchasedByMaterial,
+    },
+    'collector': {
+      'earnings': collectorRevenue,
+      'expenses': collectorExpenses,
+      'netEarnings': collectorRevenue - collectorExpenses,
+      'transportedKg': collectorTransportedKg,
+      'completedCollections': collectorCompleted,
+      'recurringPartners':
+          collectorBuyerCounts.values.where((c) => c >= 2).length,
+      'partnerDeliveries': collectorBuyerCounts,
+      'byMaterial': collectorByMaterial,
     },
     'impact': {
       'recoveredKg': recovered,

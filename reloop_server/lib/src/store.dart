@@ -31,6 +31,7 @@ Future<J> _marketRows(String action, J p) => pool.runTx((tx) async {
       action == 'match' ||
       action == 'matchBuyers' ||
       action == 'priceGuide' ||
+      action == 'collectorOpportunities' ||
       action == 'snapshot' && p['cityDemo'] != true;
   final account = auth
       ? text(p, 'email').toLowerCase()

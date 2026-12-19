@@ -329,4 +329,155 @@ void main() {
       expect(afterRecover['personal']['recoveredKg'], 20);
     },
   );
+  test(
+    'collectorOpportunities aggregates fragmented supply, supports both models and tracks recurring partners',
+    () {
+      final s = initial();
+      J runAs(String token, String action, [J p = const {}]) =>
+          apply(s, action, {'token': token, ...p});
+
+      runAs('', 'register', {
+        'email': 'col@example.invalid',
+        'password': 'password1',
+        'role': 'Collector',
+        'location': 'Balanagar, Hyderabad',
+        'name': 'Twin City Collector',
+      });
+      final col = runAs('', 'login', {
+        'email': 'col@example.invalid',
+        'password': 'password1',
+      })['token'];
+      runAs('', 'register', {
+        'email': 'ind2@example.invalid',
+        'password': 'password1',
+        'role': 'Industry',
+        'location': 'Balanagar, Hyderabad',
+        'name': 'Deccan Paper Mills',
+      });
+      final ind = runAs('', 'login', {
+        'email': 'ind2@example.invalid',
+        'password': 'password1',
+      })['token'];
+      runAs('', 'register', {
+        'email': 'hh@example.invalid',
+        'password': 'password1',
+        'role': 'Household',
+        'location': 'Kukatpally, Hyderabad',
+        'name': 'Local Homes',
+      });
+      final hh = runAs('', 'login', {
+        'email': 'hh@example.invalid',
+        'password': 'password1',
+      })['token'];
+
+      // Collector adds a trip rate card (200 kg capacity, ₹300 fee)
+      final trip = runAs(col, 'trip', {
+        'capacity': 200,
+        'cost': 300,
+        'km': 10,
+        'location': 'Balanagar, Hyderabad',
+        'fuelPrice': 95,
+        'efficiency': 12,
+        'overhead': 20,
+      })['trips'].single;
+
+      // Industry needs 100 kg Paper & Cardboard at ₹18/kg
+      final dem = runAs(ind, 'demand', {
+        'material': 'Paper & Cardboard',
+        'kg': 100,
+        'price': 18,
+        'location': 'Balanagar, Hyderabad',
+      })['demands'].single;
+
+      // Four household listings: 20, 35, 15, 30 kg at ₹10/kg
+      final supplyIds = <int>[];
+      for (final kg in [20, 35, 15, 30]) {
+        final created = runAs(hh, 'supply', {
+          'material': 'Paper & Cardboard',
+          'kg': kg,
+          'price': 10,
+          'location': 'Kukatpally, Hyderabad',
+        });
+        supplyIds.add(created['createdSupply']['id'] as int);
+      }
+
+      final oppRes = runAs(col, 'collectorOpportunities');
+      final opps = oppRes['opportunities'] as List;
+      expect(opps.length, 1);
+      final opp = opps.single;
+      expect(opp['combinedKg'], 100);
+      expect(opp['fulfillmentPct'], 100);
+      expect(opp['supplierCount'], 4);
+      expect(opp['totalSupplierPayments'], 1000);
+      expect(opp['expectedIndustryPayment'], 1800);
+      expect(opp['expensesKnown'], true);
+      expect(opp['estimatedExpenses'], greaterThan(0));
+      expect(opp['aggregationNetEarnings'], lessThan(800));
+      expect(opp['isRecurringPartner'], false);
+
+      // Collector accepts partial cluster (first 2 suppliers = 55 kg) via Aggregation model
+      final accepted = runAs(col, 'acceptOpportunity', {
+        'demandId': dem['id'],
+        'model': 'aggregation',
+        'tripId': trip['id'],
+        'estimatedExpenses': opp['estimatedExpenses'],
+        'parts': [
+          {'supplyId': supplyIds[0], 'kg': 20},
+          {'supplyId': supplyIds[1], 'kg': 35},
+        ],
+      });
+      final ord1 = accepted['orders'].single;
+      expect(ord1['kg'], 55);
+      expect(ord1['collectorModel'], 'aggregation');
+
+      // Complete first delivery (multi-lot pooled pickup code is issued by receiving coordinator)
+      final c1 = runAs(ind, 'issueCode', {
+        'orderId': ord1['id'],
+        'stage': 'pickup',
+      })['orders'].single['handoffCode'];
+      runAs(col, 'pickup', {'orderId': ord1['id'], 'code': c1});
+      final d1 = runAs(col, 'issueCode', {
+        'orderId': ord1['id'],
+        'stage': 'deliver',
+      })['orders'].single['handoffCode'];
+      runAs(ind, 'deliver', {'orderId': ord1['id'], 'code': d1});
+
+      // Second opportunity for remaining 45 kg shows recurring partner!
+      final oppRes2 = runAs(col, 'collectorOpportunities');
+      final opp2 = (oppRes2['opportunities'] as List).single;
+      expect(opp2['requiredKg'], 45);
+      expect(opp2['isRecurringPartner'], true);
+      expect(opp2['priorDeliveries'], 1);
+
+      // Accept remaining 45 kg using Transportation model (₹300 fee)
+      final accepted2 = runAs(col, 'acceptOpportunity', {
+        'demandId': dem['id'],
+        'model': 'transportation',
+        'collectionFee': 300,
+        'estimatedExpenses': 50,
+        'parts': [
+          {'supplyId': supplyIds[2], 'kg': 15},
+          {'supplyId': supplyIds[3], 'kg': 30},
+        ],
+      });
+      final ord2 = accepted2['orders'].last;
+      final c2 = runAs(ind, 'issueCode', {
+        'orderId': ord2['id'],
+        'stage': 'pickup',
+      })['orders'].last['handoffCode'];
+      runAs(col, 'pickup', {'orderId': ord2['id'], 'code': c2});
+      final d2 = runAs(col, 'issueCode', {
+        'orderId': ord2['id'],
+        'stage': 'deliver',
+      })['orders'].last['handoffCode'];
+      final done = runAs(ind, 'deliver', {'orderId': ord2['id'], 'code': d2});
+
+      final colSnap = runAs(col, 'snapshot');
+      expect(colSnap['collector']['completedCollections'], 2);
+      expect(colSnap['collector']['transportedKg'], 100);
+      expect(colSnap['collector']['recurringPartners'], 1);
+      expect(colSnap['collector']['earnings'], greaterThan(0));
+      expect(done['orders'].length, 2);
+    },
+  );
 }

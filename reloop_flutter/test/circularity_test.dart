@@ -529,4 +529,116 @@ void main() {
       expect(find.text('Send selling proposal'), findsOneWidget);
     },
   );
+  testWidgets(
+    'Collector has 3 tabs, inspects aggregated opportunity and views collector impact',
+    (t) async {
+      await launch(t, 1280, (a, d) async {
+        if (a == 'login') return {'token': 'test'};
+        if (a == 'collectorOpportunities') {
+          return {
+            'opportunities': [
+              {
+                'demandId': 77,
+                'buyerId': 9,
+                'buyerName': 'Deccan Paper Mills',
+                'buyerRole': 'Industry',
+                'location': 'Balanagar, Hyderabad',
+                'material': 'Paper & Cardboard',
+                'category': 'Paper & Cardboard',
+                'minQuality': 'Any',
+                'requiredKg': 100,
+                'combinedKg': 100,
+                'fulfillmentPct': 100,
+                'supplierCount': 2,
+                'suppliers': [
+                  {
+                    'supplyId': 11,
+                    'owner': 2,
+                    'name': 'Home A',
+                    'location': 'Kukatpally, Hyderabad',
+                    'material': 'Paper & Cardboard',
+                    'quality': 'Sorted',
+                    'availableKg': 60,
+                    'takeKg': 60,
+                    'unitPrice': 10,
+                    'totalCost': 600,
+                    'distanceKm': 4.1,
+                  },
+                  {
+                    'supplyId': 12,
+                    'owner': 3,
+                    'name': 'Home B',
+                    'location': 'Moosapet, Hyderabad',
+                    'material': 'Paper & Cardboard',
+                    'quality': 'Sorted',
+                    'availableKg': 40,
+                    'takeKg': 40,
+                    'unitPrice': 10,
+                    'totalCost': 400,
+                    'distanceKm': 3.2,
+                  },
+                ],
+                'offeredPrice': 18,
+                'totalSupplierPayments': 1000,
+                'expectedIndustryPayment': 1800,
+                'grossSpread': 800,
+                'estimatedDistanceKm': 7.3,
+                'estimatedExpenses': 80,
+                'expensesKnown': true,
+                'aggregationNetEarnings': 720,
+                'transportationFee': null,
+                'transportationNetEarnings': null,
+                'viable': true,
+                'shortfalls': <String>[],
+                'priorDeliveries': 2,
+                'isRecurringPartner': true,
+                'tripId': null,
+              },
+            ],
+            'collectionRequests': <J>[],
+          };
+        }
+        return {
+          ...snapshot('Collector'),
+          'collector': {
+            'earnings': 720,
+            'expenses': 80,
+            'netEarnings': 640,
+            'transportedKg': 100,
+            'completedCollections': 2,
+            'recurringPartners': 1,
+            'partnerDeliveries': {'Deccan Paper Mills': 2},
+            'byMaterial': {'Paper & Cardboard': 100},
+          },
+        };
+      });
+      await tapLabel(t, 'Sign in');
+      expect(find.text('Opportunities'), findsWidgets);
+      expect(find.text('Trips'), findsWidgets);
+      expect(find.text('Impact'), findsWidgets);
+      expect(find.text('Supply'), findsNothing);
+      expect(find.text('Demand'), findsNothing);
+      expect(find.text('Orders'), findsNothing);
+
+      expect(find.textContaining('Deccan Paper Mills'), findsOneWidget);
+      expect(find.textContaining('100% fulfilled'), findsOneWidget);
+      expect(
+        find.textContaining('Recurring industry relationship'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Aggregation net earnings: ₹720'),
+        findsOneWidget,
+      );
+
+      await tapLabel(t, 'Inspect & accept opportunity');
+      expect(find.text('Adjust supplier cluster'), findsOneWidget);
+      await tapLabel(t, 'Accept opportunity');
+
+      await tapLabel(t, 'Impact');
+      expect(find.text('₹720'), findsOneWidget);
+      expect(find.text('100 kg transported'), findsOneWidget);
+      expect(find.text('1 recurring partners'), findsOneWidget);
+    },
+  );
 }

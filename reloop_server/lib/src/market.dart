@@ -144,6 +144,7 @@ Future<String> exchangeMarket(
     if (action == 'match' ||
         action == 'matchBuyers' ||
         action == 'priceGuide' ||
+        action == 'collectorOpportunities' ||
         action == 'snapshot' && p['cityDemo'] != true) {
       final row = await pool.execute(
         'SELECT data::text FROM loop_state WHERE id=1',
@@ -1037,6 +1038,305 @@ J apply(J s, String action, J p) {
     };
   }
 
+  if (action == 'collectorOpportunities') {
+    final myTrips = rows('trips')
+        .where((t) => t['owner'] == uid && (t['capacity'] as int? ?? 0) > 0)
+        .toList()
+      ..sort((a, b) => (b['capacity'] as int).compareTo(a['capacity'] as int));
+    final J? activeTrip = p['tripId'] is int
+        ? myTrips.where((t) => t['id'] == p['tripId']).firstOrNull
+        : myTrips.firstOrNull;
+    final int vehicleCapacity = p['vehicleCapacity'] is int &&
+            (p['vehicleCapacity'] as int) > 0
+        ? p['vehicleCapacity'] as int
+        : ((activeTrip?['capacity'] as int?) ?? 500);
+    final deliveredWithBuyer = <int, int>{};
+    for (final J o in rows('orders')) {
+      if (o['carrier'] == uid && o['status'] == 'Delivered') {
+        final b = o['owner'] as int;
+        deliveredWithBuyer[b] = (deliveredWithBuyer[b] ?? 0) + 1;
+      }
+    }
+    final openSupplies = rows('supplies')
+        .where((x) => (x['kg'] as int? ?? 0) > 0 && x['hubId'] == null)
+        .toList();
+    final opportunities = <J>[];
+    for (final J d in rows('demands')) {
+      final dKg = d['kg'] as int? ?? 0;
+      if (dKg <= 0 || (!city && d['owner'] == uid)) continue;
+      final dCat = _categoryOf(d['material']);
+      final candidates = openSupplies.where((x) {
+        if (!city && x['owner'] == uid) return false;
+        if (_categoryOf(x['material']) != dCat) return false;
+        if (_grade(x) < _grades.indexOf(d['minQuality'] ?? 'Any')) {
+          return false;
+        }
+        if (d['localOnly'] == true && !_near(x, d)) return false;
+        return true;
+      }).toList();
+      if (candidates.isEmpty) continue;
+
+      candidates.sort((a, b) {
+        final ea = a['material'] == d['material'] ? 0 : 1;
+        final eb = b['material'] == d['material'] ? 0 : 1;
+        if (ea != eb) return ea.compareTo(eb);
+        final pa = a['price'] as int? ?? 0;
+        final pb = b['price'] as int? ?? 0;
+        if (pa != pb) return pa.compareTo(pb);
+        final da = _distanceKm(
+          (a['location'] ?? '').toString(),
+          (d['location'] ?? '').toString(),
+        );
+        final db = _distanceKm(
+          (b['location'] ?? '').toString(),
+          (d['location'] ?? '').toString(),
+        );
+        if (da != null && db != null && da != db) return da.compareTo(db);
+        return (b['kg'] as int).compareTo(a['kg'] as int);
+      });
+
+      var remaining = min(dKg, vehicleCapacity);
+      final selected = <J>[];
+      final seenLocations = <String>{};
+      var totalDistance = 0.0;
+      var distanceKnown = true;
+      var supplierPayments = 0;
+      var combinedKg = 0;
+
+      for (final x in candidates) {
+        if (remaining <= 0) break;
+        final avail = x['kg'] as int;
+        final take = min(avail, remaining);
+        if (take <= 0) continue;
+        final dist = _distanceKm(
+          (x['location'] ?? '').toString(),
+          (d['location'] ?? '').toString(),
+        );
+        if (dist == null) {
+          distanceKnown = false;
+        } else {
+          final locKey = (x['location'] ?? '').toString().trim().toLowerCase();
+          if (seenLocations.add(locKey)) totalDistance += dist;
+        }
+        final uPrice = x['price'] as int? ?? 0;
+        supplierPayments += take * uPrice;
+        combinedKg += take;
+        remaining -= take;
+        selected.add({
+          'supplyId': x['id'],
+          'owner': x['owner'],
+          'name': x['name'],
+          'location': x['location'],
+          'material': x['material'],
+          'quality': x['quality'] ?? 'Mixed',
+          'availableKg': avail,
+          'takeKg': take,
+          'unitPrice': uPrice,
+          'totalCost': take * uPrice,
+          'distanceKm': dist,
+        });
+      }
+      if (selected.isEmpty) continue;
+
+      final industryPrice = d['price'] as int? ?? 0;
+      final industryPayment = combinedKg * industryPrice;
+      final fulfillmentPct = (100 * combinedKg / dKg).round().clamp(0, 100);
+      final double? estDist =
+          distanceKnown ? double.parse(totalDistance.toStringAsFixed(1)) : null;
+
+      int? estExpenses;
+      bool expensesKnown = false;
+      if (activeTrip != null && estDist != null) {
+        final eff = (activeTrip['efficiency'] as int?) ?? 12;
+        final fuelPrice = (activeTrip['fuelPrice'] as int?) ?? 95;
+        final overhead = (activeTrip['overhead'] as int?) ?? 0;
+        estExpenses = ((estDist / eff) * fuelPrice).round() + overhead;
+        expensesKnown = true;
+      }
+
+      final grossSpread = industryPayment - supplierPayments;
+      final int? aggNetEarnings =
+          expensesKnown ? grossSpread - estExpenses! : null;
+      final int? transportFee = activeTrip?['cost'] as int?;
+      final int? transportNetEarnings =
+          (transportFee != null && expensesKnown)
+              ? transportFee - estExpenses!
+              : null;
+
+      final shortfalls = <String>[
+        if (combinedKg < dKg)
+          'Partial fulfillment: $combinedKg of $dKg kg ($fulfillmentPct%)',
+        if (grossSpread <= 0)
+          'Supplier cost (₹$supplierPayments) meets or exceeds buyer offer (₹$industryPayment)',
+        if (!expensesKnown) 'Collection & fuel expenses unknown (add a trip rate card)',
+      ];
+      final priorCount = deliveredWithBuyer[d['owner']] ?? 0;
+
+      opportunities.add({
+        'demandId': d['id'],
+        'buyerId': d['owner'],
+        'buyerName': d['name'],
+        'buyerRole': d['sellerRole'] ?? 'Industry',
+        'location': d['location'],
+        'material': d['material'],
+        'category': dCat,
+        'minQuality': d['minQuality'] ?? 'Any',
+        'requiredKg': dKg,
+        'combinedKg': combinedKg,
+        'fulfillmentPct': fulfillmentPct,
+        'supplierCount': selected.length,
+        'suppliers': selected,
+        'offeredPrice': industryPrice,
+        'totalSupplierPayments': supplierPayments,
+        'expectedIndustryPayment': industryPayment,
+        'grossSpread': grossSpread,
+        'estimatedDistanceKm': estDist,
+        'estimatedExpenses': estExpenses,
+        'expensesKnown': expensesKnown,
+        'aggregationNetEarnings': aggNetEarnings,
+        'transportationFee': transportFee,
+        'transportationNetEarnings': transportNetEarnings,
+        'viable': grossSpread > 0 && (!expensesKnown || aggNetEarnings! > 0),
+        'shortfalls': shortfalls,
+        'priorDeliveries': priorCount,
+        'isRecurringPartner': priorCount > 0,
+        'tripId': activeTrip?['id'],
+        'vehicleCapacity': vehicleCapacity,
+      });
+    }
+
+    opportunities.sort((a, b) {
+      final na = a['aggregationNetEarnings'] as int?;
+      final nb = b['aggregationNetEarnings'] as int?;
+      if (na != null && nb != null && na != nb) return nb.compareTo(na);
+      if (na != null && nb == null) return -1;
+      if (na == null && nb != null) return 1;
+      return (b['grossSpread'] as int).compareTo(a['grossSpread'] as int);
+    });
+
+    final collectionRequests = openSupplies
+        .where(
+          (x) =>
+              x['intent'] == 'Collect' &&
+              x['price'] == 0 &&
+              (city || x['owner'] != uid),
+        )
+        .toList();
+
+    return {
+      'opportunities': opportunities,
+      'collectionRequests': collectionRequests,
+      'vehicleCapacity': vehicleCapacity,
+      'trip': activeTrip,
+    };
+  }
+
+  if (action == 'acceptOpportunity') {
+    if (!city && !canDrive) reject('Requires a collector account');
+    final d = getRow('demands', p['demandId']);
+    if (d['kg'] <= 0 || (!city && d['owner'] == uid)) {
+      reject('Demand is no longer available');
+    }
+    final model = _choice(
+      p,
+      'model',
+      const ['aggregation', 'transportation'],
+      'aggregation',
+    );
+    final rawParts = p['parts'];
+    if (rawParts is! List || rawParts.isEmpty) {
+      reject('Select at least one supplier listing');
+    }
+    final dCat = _categoryOf(d['material']);
+    final orderParts = <J>[];
+    var totalKg = 0;
+    var supplierPayments = 0;
+    final seenIds = <int>{};
+    for (final raw in rawParts) {
+      if (raw is! J || raw['supplyId'] is! int || raw['kg'] is! int) {
+        reject('Invalid supplier selection');
+      }
+      final sid = raw['supplyId'] as int;
+      final take = raw['kg'] as int;
+      if (take <= 0 || !seenIds.add(sid)) reject('Invalid quantity');
+      final x = getRow('supplies', sid);
+      if (x['hubId'] != null ||
+          x['kg'] < take ||
+          _categoryOf(x['material']) != dCat ||
+          _grade(x) < _grades.indexOf(d['minQuality'] ?? 'Any') ||
+          (d['localOnly'] == true && !_near(x, d))) {
+        reject('Supply listing #$sid is no longer compatible or available');
+      }
+      totalKg += take;
+      final uPrice = x['price'] as int? ?? 0;
+      supplierPayments += take * uPrice;
+      orderParts.add({
+        'id': x['id'],
+        'owner': x['owner'],
+        'name': x['name'],
+        'location': x['location'],
+        'kg': take,
+        'price': uPrice,
+        'intent': x['intent'] ?? 'Sell',
+        'quality': x['quality'] ?? 'Mixed',
+        'condition': x['visibleCondition'] ?? 'Not assessed',
+      });
+    }
+    if (totalKg > d['kg']) reject('Combined quantity exceeds buyer demand');
+    final int? tripId = p['tripId'] is int && (p['tripId'] as int) > 0
+        ? p['tripId'] as int
+        : null;
+    if (tripId != null) {
+      final t = getRow('trips', tripId);
+      if (t['owner'] != uid || t['capacity'] < totalKg) {
+        reject('Selected trip lacks sufficient capacity');
+      }
+      t['capacity'] -= totalKg;
+    }
+    for (final part in orderParts) {
+      final x = getRow('supplies', part['id']);
+      x['kg'] -= part['kg'] as int;
+      invalidate(x['id']);
+    }
+    d['kg'] -= totalKg;
+    final int? estExpenses = p['estimatedExpenses'] is int &&
+            (p['estimatedExpenses'] as int) >= 0
+        ? p['estimatedExpenses'] as int
+        : null;
+    final int fee = model == 'transportation'
+        ? _cost(p, 'collectionFee', 0)
+        : (estExpenses ?? 0);
+    final industryPayment = totalKg * (d['price'] as int? ?? 0);
+    add('orders', {
+      'owner': d['owner'],
+      'buyerId': d['owner'],
+      'demandId': d['id'],
+      'tripId': tripId ?? -3,
+      'collectorModel': model,
+      'name': d['name'],
+      'location': d['location'],
+      'material': d['material'],
+      'kg': totalKg,
+      'plannedMethod': _route(orderParts.first),
+      'acceptedAt': now.toIso8601String(),
+      'parts': orderParts,
+      'carrier': uid,
+      'trip': model == 'aggregation'
+          ? 'Collector aggregation · ${user['name']}'
+          : 'Collector transport · ${user['name']}',
+      'cost': fee,
+      'solo': 180 * orderParts.length,
+      'supplierPayments': supplierPayments,
+      'industryPayment': industryPayment,
+      if (estExpenses != null) 'operatingCost': estExpenses,
+      'status': 'Accepted',
+      if (!demo && !judging) 'secureHandoff': true,
+      if (!demo)
+        'expiresAt': now.add(const Duration(hours: 24)).toIso8601String(),
+      'updated': now.toIso8601String(),
+    });
+  }
+
   J? createdSupply;
   if (action == 'supply' || action == 'demand') {
     final cadence = p['cadence'] ?? 'Once';
@@ -1412,6 +1712,8 @@ J apply(J s, String action, J p) {
         'decideOffer',
         'matchBuyers',
         'priceGuide',
+        'collectorOpportunities',
+        'acceptOpportunity',
         'replay',
         'seed',
         'supply',

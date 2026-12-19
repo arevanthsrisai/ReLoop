@@ -13,6 +13,7 @@ part 'circularity.dart';
 part 'operations.dart';
 part 'hubs.dart';
 part 'discover.dart';
+part 'collector.dart';
 
 const qualities = ['Mixed', 'Sorted', 'Ready'];
 const methods = [
@@ -80,6 +81,7 @@ class _ExchangeState extends State<Exchange> {
   bool loadingExamples = false;
   void refreshExamples([bool loading = false]) =>
       setState(() => loadingExamples = loading);
+  void updateState(VoidCallback fn) => setState(fn);
   Client? api;
   String token = '', filter = 'All', role = 'Household';
   String hubFilter = '';
@@ -156,11 +158,16 @@ class _ExchangeState extends State<Exchange> {
     pages.clear();
     filter = 'All';
     sortOrder = 'Default';
+    collectorSort = 'Profitability';
+    collectorData = null;
     hubFilter = '';
     myPostTabs.clear();
   }
 
   String sortOrder = 'Default';
+  String collectorSort = 'Profitability';
+  J? collectorData;
+  bool loadingOpportunities = false;
   bool register = false, busy = false, demo = false;
   J state = {};
   bool live = false;
@@ -168,6 +175,7 @@ class _ExchangeState extends State<Exchange> {
   bool get simulation => demo || cityDemo;
   bool get judging => state['judging'] == true;
   bool get isIndividual => user['role'] == 'Household' && !demo;
+  bool get isCollector => user['role'] == 'Collector' && !demo;
   bool get buyer => [
     'Household',
     'Commercial',
@@ -2105,11 +2113,19 @@ class _ExchangeState extends State<Exchange> {
       key: shell,
       tabs: isIndividual
           ? const ['Supply', 'Demand', 'Impact']
+          : isCollector
+          ? const ['Opportunities', 'Trips', 'Impact']
           : LoopShell.defaultTabs,
       icons: isIndividual
           ? const [
               Icons.storefront,
               Icons.inventory_2_outlined,
+              Icons.eco_outlined,
+            ]
+          : isCollector
+          ? const [
+              Icons.hub_outlined,
+              Icons.local_shipping_outlined,
               Icons.eco_outlined,
             ]
           : LoopShell.defaultIcons,
@@ -2185,6 +2201,12 @@ class _ExchangeState extends State<Exchange> {
       ],
       pages: isIndividual
           ? [supplyPage, demandPage, impactPage]
+          : isCollector
+          ? [
+              collectorOpportunitiesPage(),
+              collectorTripsPage(),
+              collectorImpactPage(),
+            ]
           : [
               supplyPage,
               demandPage,

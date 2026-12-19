@@ -215,7 +215,7 @@ void main() {
                 'id': 1,
                 'name': 'Seller',
                 'location': 'Guntur',
-                'role': 'Collector',
+                'role': 'Transporter',
               },
               'supplies': [lot],
               'history': [lot],
