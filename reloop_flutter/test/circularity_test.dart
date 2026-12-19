@@ -633,7 +633,7 @@ void main() {
 
       await tapLabel(t, 'Inspect & accept opportunity');
       expect(find.text('Adjust supplier cluster'), findsOneWidget);
-      await tapLabel(t, 'Accept opportunity');
+      await tapLabel(t, 'Request agreement');
 
       await tapLabel(t, 'Impact');
       expect(find.text('₹720'), findsOneWidget);

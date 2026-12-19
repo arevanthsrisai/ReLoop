@@ -1,16 +1,16 @@
 part of 'main.dart';
 
-String estimate(List supplies, String material, int? kg) {
+String estimate(List supplies, String material, int? kg, [String unit='kg']) {
   final prices = [
     for (final lot in supplies)
-      if (categoryOf(lot['material']) == categoryOf(material) &&
+      if ((lot['unit']??'kg')==unit && categoryOf(lot['material']) == categoryOf(material) &&
           lot['kg'] > 0 &&
           lot['price'] > 0)
         lot['price'] as int,
   ]..sort();
   if (prices.isEmpty) return 'No active $material asking prices yet.';
   final average = prices.reduce((a, b) => a + b) / prices.length;
-  return '$material · ₹${average.toStringAsFixed(2)}/kg average ask across ${prices.length} active ${prices.length == 1 ? 'lot' : 'lots'}${kg != null && kg > 0 ? '\nEstimated value: ₹${(average * kg).round()} for $kg kg before transport' : ''}';
+  return '$material · ₹${average.toStringAsFixed(2)}/$unit average ask across ${prices.length} active ${prices.length == 1 ? 'lot' : 'lots'}${kg != null && kg > 0 ? '\nEstimated value: ₹${(average * kg).round()} for $kg $unit before transport' : ''}';
 }
 
 extension _Workflows on _ExchangeState {
@@ -55,8 +55,8 @@ extension _Workflows on _ExchangeState {
     final fields = {
       'name': 'Name or organisation',
       'location': 'City',
-      'kg': 'Quantity (kg)',
-      'price': 'Price (₹/kg)',
+      'kg': 'Quantity (${v['unit'] ?? 'kg'})',
+      'price': 'Price (₹/${v['unit'] ?? 'kg'})',
       'cost': 'Estimated transport cost (₹)',
     };
     final trips = ((state['trips'] as List?) ?? []).cast<J>();
@@ -70,7 +70,7 @@ extension _Workflows on _ExchangeState {
             .cast<J>()
             .where(
               (s) =>
-                  mine(s) &&
+                  mine(s) && (s['unit']??'kg')==(v['unit']??'kg') &&
                   (s['kg'] as int? ?? 0) > 0 &&
                   categoryOf(s['material']) == categoryOf(v['material']),
             )
@@ -115,15 +115,15 @@ extension _Workflows on _ExchangeState {
                     ),
                   if (bid || edit)
                     Text(
-                      '${v['material']} · ${v['kg']} kg at ₹${v['price']}/kg',
+                      '${v['material']} · ${v['kg']} ${v['unit'] ?? 'kg'} at ₹${v['price']}/${v['unit'] ?? 'kg'}',
                     ),
                   if (proposeSale)
                     Text(
-                      'Buyer: ${v['buyerName'] ?? v['name'] ?? 'Buyer'} · Needs ${v['kg'] ?? v['requiredKg']} kg ${v['material']} up to ₹${v['price'] ?? v['offeredPrice']}/kg',
+                      'Buyer: ${v['buyerName'] ?? v['name'] ?? 'Buyer'} · Needs ${v['kg'] ?? v['requiredKg']} ${v['unit'] ?? 'kg'} ${v['material']} up to ₹${v['price'] ?? v['offeredPrice']}/${v['unit'] ?? 'kg'}',
                     ),
                   if (counter || action == 'agree')
                     Text(
-                      '${v['kg']} kg ${v['material'] ?? v['title']} at ₹${v['price']}/kg · ₹${(v['price'] as int) * (v['kg'] as int)} for material\n${v['deliveryMethod'] ?? 'Buyer pickup'} · ₹${v['cost'] ?? '—'} estimated transport',
+                      '${v['kg']} ${v['unit'] ?? 'kg'} ${v['material'] ?? v['title']} at ₹${v['price']}/${v['unit'] ?? 'kg'} · ₹${(v['price'] as int) * (v['kg'] as int)} for material\n${v['deliveryMethod'] ?? 'Buyer pickup'} · ₹${v['cost'] ?? '—'} estimated transport',
                     ),
                   if (action == 'agree')
                     const Text(
@@ -146,7 +146,7 @@ extension _Workflows on _ExchangeState {
                           DropdownMenuItem<int?>(
                             value: s['id'] as int,
                             child: Text(
-                              '${s['listingTitle'] ?? s['material']} (${s['kg']} kg)',
+                              '${s['listingTitle'] ?? s['material']} (${s['kg']} ${s['unit'] ?? 'kg'})',
                             ),
                           ),
                       ],
@@ -171,7 +171,7 @@ extension _Workflows on _ExchangeState {
                           value: 'Seller delivery',
                           child: Text('Seller delivery'),
                         ),
-                        if (trips.isNotEmpty)
+                        if (trips.isNotEmpty && (v['unit']??'kg')=='kg')
                           const DropdownMenuItem(
                             value: 'Collector',
                             child: Text('Collection through available collector'),
@@ -251,12 +251,12 @@ extension _Workflows on _ExchangeState {
                             return 'Enter a positive whole number';
                           }
                           if ((bid || edit) && key == 'kg' && n > v['kg']) {
-                            return 'Only ${v['kg']} kg available';
+                            return 'Only ${v['kg']} ${v['unit'] ?? 'kg'} available';
                           }
                           if (proposeSale &&
                               key == 'kg' &&
                               n > (v['kg'] ?? v['requiredKg'] ?? 1000000)) {
-                            return 'Exceeds required ${v['kg'] ?? v['requiredKg']} kg';
+                            return 'Exceeds required ${v['kg'] ?? v['requiredKg']} ${v['unit'] ?? 'kg'}';
                           }
                           return null;
                         },
@@ -369,7 +369,7 @@ extension _Workflows on _ExchangeState {
           return AlertDialog(
             scrollable: true,
             title: Text(
-              'Matching buyers · ${supply['listingTitle'] ?? supply['material']} (${supply['kg']} kg)',
+              'Matching buyers · ${supply['listingTitle'] ?? supply['material']} (${supply['kg']} ${supply['unit'] ?? 'kg'})',
             ),
             content: SizedBox(
               width: 520,
@@ -421,7 +421,7 @@ extension _Workflows on _ExchangeState {
                                   ),
                                   Chip(
                                     label: Text(
-                                      '${b['matchType']} match · ${b['bookableKg']} of ${b['requiredKg']} kg',
+                                      '${b['matchType']} match · ${b['bookableKg']} of ${b['requiredKg']} ${b['unit'] ?? 'kg'}',
                                     ),
                                   ),
                                 ],
@@ -431,7 +431,7 @@ extension _Workflows on _ExchangeState {
                                 '${b['location']} · ${b['distanceKm'] != null ? '${b['distanceKm']} km away' : 'Distance unknown'}',
                               ),
                               Text(
-                                'Offered price: ₹${b['offeredPrice']}/kg · Material value: ₹${b['grossValue']}',
+                                'Offered price: ₹${b['offeredPrice']}/${b['unit'] ?? 'kg'} · Material value: ₹${b['grossValue']}',
                               ),
                               Text(
                                 b['transportKnown'] == true
@@ -460,6 +460,7 @@ extension _Workflows on _ExchangeState {
                                       'buyerName': b['buyerName'],
                                       'material': b['material'],
                                       'kg': b['requiredKg'],
+                                      'unit':b['unit']??'kg',
                                       'price': b['offeredPrice'],
                                     },
                                     initialSupplyId: supply['id'] as int,
@@ -505,13 +506,13 @@ extension _Workflows on _ExchangeState {
     final canRespond = activeStatus && awaiting == user['id'];
     final total = o['totalValue'] ?? ((o['kg'] as int) * (o['price'] as int));
     return tile(
-      "${isSellProposal ? 'Sale proposal' : 'Purchase proposal'} · ${o['title'] ?? o['material']} · ₹${o['price']}/kg",
+      "${isSellProposal ? 'Sale proposal' : 'Purchase proposal'} · ${o['title'] ?? o['material']} · ₹${o['price']}/${o['unit'] ?? 'kg'}",
       [
         if (seller)
           'Buyer: ${o['buyer'] ?? o['buyerName'] ?? o['name'] ?? 'buyer'}'
         else
           'Seller: ${o['sellerName'] ?? 'seller'}',
-        "${o['kg']} kg · Total ₹$total · ${o['status']}",
+        "${o['kg']} ${o['unit'] ?? 'kg'} · Total ₹$total · ${o['status']}",
         "${o['deliveryMethod'] ?? 'Buyer pickup'} · ₹${o['cost'] ?? '—'} transport",
       ].join('\n'),
       icon: Icons.handshake_outlined,
@@ -555,7 +556,7 @@ extension _Workflows on _ExchangeState {
     return tile(
       h['listingTitle'] ?? h['material'],
       [
-        "${h['originalKg'] ?? h['kg']} kg listed · ${h['closed'] == true ? 'Closed' : '${h['kg']} kg available'}",
+        "${h['originalKg'] ?? h['kg']} ${h['unit'] ?? 'kg'} listed · ${h['closed'] == true ? 'Closed' : '${h['kg']} ${h['unit'] ?? 'kg'} available'}",
         if (logistics(h).isNotEmpty) logistics(h),
         if (due != null)
           "Next batch: ${due.toString().substring(0, 16)} local time",

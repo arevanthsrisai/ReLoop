@@ -7,6 +7,8 @@ const _collections = [
   'offers',
   'orders',
   'hubs',
+  'recurringProfiles',
+  'partnerships',
 ];
 int _scopeFor(J user, J p, J meta) {
   final id = user['id'] as int;
@@ -30,6 +32,7 @@ Future<J> _marketRows(String action, J p) => pool.runTx((tx) async {
   final readonly =
       action == 'match' ||
       action == 'matchBuyers' ||
+      action == 'recurringView' ||
       action == 'priceGuide' ||
       action == 'collectorOpportunities' ||
       action == 'snapshot' && p['cityDemo'] != true;
@@ -90,11 +93,26 @@ Future<J> _marketRows(String action, J p) => pool.runTx((tx) async {
        WHERE EXISTS(SELECT 1 FROM public.rl_workspace WHERE scope=-308 AND meta->>'catalog'='hyderabad14-v1')
        AND NOT EXISTS(SELECT 1 FROM public.rl_record WHERE scope=@scope AND body->>'catalog'='hyderabad14-v1')),
        copies AS (SELECT start_id+row_number() OVER(ORDER BY id)-1 id_new,kind,body FROM batch CROSS JOIN public.rl_record
-          WHERE scope=-308 AND body->>'catalog'='hyderabad14-v1')
+          WHERE scope=-308 AND body->>'catalog'='hyderabad14-v1' AND NOT body ? 'catalogEdition')
        INSERT INTO public.rl_record(id,scope,kind,body) SELECT id_new,@scope,kind,body||jsonb_build_object('id',id_new,'scope',CAST(@scope AS bigint),'catalogOwner',body->'owner','owner',CAST(@uid AS bigint)) FROM copies''',
         ),
         parameters: {'scope': scope, 'uid': user['id']},
       );
+      // Each edition has its own 256-ID block. Translate every local link,
+      // including allocation parts; never replenish an existing private copy.
+      await tx.execute(Sql.named(r'''
+WITH chosen AS MATERIALIZED (
+ SELECT id, kind, body FROM public.rl_record WHERE scope=-308 AND body->>'catalog'='hyderabad14-v1' AND body->>'catalogEdition'='activity-v1'
+ AND NOT EXISTS (SELECT FROM public.rl_record WHERE scope=@scope AND body->>'catalogEdition'='activity-v1')
+), shift AS MATERIALIZED (
+ SELECT nextval('public.rl_block')-min(id) AS delta FROM chosen HAVING count(*)>0 AND max(id)-min(id)<256
+), copied AS (
+ INSERT INTO public.rl_record(id,scope,kind,body)
+ SELECT id+delta,@scope,kind,body||jsonb_build_object('id',id+delta,'scope',CAST(@scope AS bigint),'catalogOwner',body->'owner','owner',CASE WHEN kind='recurringProfiles' AND body->>'direction'='Generate' THEN (body->>'owner')::bigint ELSE CAST(@uid AS bigint) END)
+ || CASE WHEN kind='orders' THEN jsonb_build_object('buyerId',CAST(@uid AS bigint),'carrier',CAST(@uid AS bigint),'sellerId',CAST(@uid AS bigint),'demandId',(body->>'demandId')::bigint+delta,'tripId',(body->>'tripId')::bigint+delta,'parts',(SELECT jsonb_agg(p||jsonb_build_object('id',(p->>'id')::bigint+delta,'owner',CAST(@uid AS bigint))) FROM jsonb_array_elements(body->'parts') p))
+ WHEN kind='partnerships' THEN jsonb_build_object('source',(body->>'source')::bigint+delta,'target',(body->>'target')::bigint+delta,'sourceProfile',(body->'sourceProfile')||jsonb_build_object('scope',CAST(@scope AS bigint),'owner',CAST(@uid AS bigint),'id',(body->>'source')::bigint+delta),'targetProfile',(body->'targetProfile')||jsonb_build_object('scope',CAST(@scope AS bigint),'id',(body->>'target')::bigint+delta)) ELSE '{}'::jsonb END FROM chosen CROSS JOIN shift RETURNING id,scope,kind,body
+) INSERT INTO public.rl_allocation SELECT scope,id,(p->>'id')::bigint,(p->>'kg')::int FROM copied CROSS JOIN LATERAL jsonb_array_elements(body->'parts') p WHERE kind='orders'
+'''), parameters: {'scope': scope, 'uid': user['id']});
     }
     final records = await tx.execute(
       Sql.named(
@@ -169,7 +187,7 @@ Future<J> _marketRows(String action, J p) => pool.runTx((tx) async {
           r'''INSERT INTO public.rl_allocation(scope,order_id,listing_id,kg)
     SELECT @scope,(v->'body'->>'id')::bigint,(a->>'id')::bigint,(a->>'kg')::int
     FROM jsonb_array_elements(CAST(@changes AS jsonb)) v CROSS JOIN LATERAL jsonb_array_elements(v->'body'->'parts') a
-    WHERE v->>'kind'='orders' ON CONFLICT(order_id,listing_id) DO UPDATE SET kg=excluded.kg''',
+    WHERE v->>'kind'='orders' AND (a->>'id')::bigint>0 ON CONFLICT(order_id,listing_id) DO UPDATE SET kg=excluded.kg''',
         ),
         parameters: args,
       );
@@ -178,7 +196,7 @@ Future<J> _marketRows(String action, J p) => pool.runTx((tx) async {
           r'''INSERT INTO public.reloop_recovery(state_id,order_id,scope,material,method,kg,recorded_at)
     SELECT 1,(x->>'id')::bigint,@scope,x->>'material',x->>'method',(x->>'kg')::int,(x->>'recoveredAt')::timestamptz
     FROM (SELECT v->'body' AS x FROM jsonb_array_elements(CAST(@changes AS jsonb)) v WHERE v->>'kind'='orders') t
-    WHERE x->>'recoveredAt' IS NOT NULL AND x->>'status'='Delivered' ON CONFLICT DO NOTHING''',
+    WHERE COALESCE(x->>'unit','kg')='kg' AND x->>'recoveredAt' IS NOT NULL AND x->>'status'='Delivered' ON CONFLICT DO NOTHING''',
         ),
         parameters: args,
       );

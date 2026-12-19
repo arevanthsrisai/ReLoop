@@ -426,7 +426,10 @@ void main() {
           {'supplyId': supplyIds[1], 'kg': 35},
         ],
       });
-      final ord1 = accepted['orders'].single;
+      expect(accepted['orders'], isEmpty);
+      final a = accepted['collectorAgreements'].single['id'];
+      expect(runAs(hh, 'collectorDecision', {'id':a, 'decision':'approve'})['orders'], isEmpty);
+      final ord1 = runAs(ind, 'collectorDecision', {'id':a,'decision':'approve'})['orders'].single;
       expect(ord1['kg'], 55);
       expect(ord1['collectorModel'], 'aggregation');
 
@@ -454,13 +457,16 @@ void main() {
         'demandId': dem['id'],
         'model': 'transportation',
         'collectionFee': 300,
+        'tripId': trip['id'],
         'estimatedExpenses': 50,
         'parts': [
           {'supplyId': supplyIds[2], 'kg': 15},
           {'supplyId': supplyIds[3], 'kg': 30},
         ],
       });
-      final ord2 = accepted2['orders'].last;
+      final b = accepted2['collectorAgreements'].last['id'];
+      runAs(ind, 'collectorDecision', {'id':b,'decision':'approve'});
+      final ord2 = runAs(hh, 'collectorDecision', {'id':b,'decision':'approve'})['orders'].last;
       final c2 = runAs(ind, 'issueCode', {
         'orderId': ord2['id'],
         'stage': 'pickup',

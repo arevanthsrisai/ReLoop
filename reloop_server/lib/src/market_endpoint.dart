@@ -7,7 +7,7 @@ class MarketEndpoint extends Endpoint {
         action,
         payload,
         localKey: action == 'scan'
-            ? session.serverpod.getPassword('nvidiaApiKey')
+            ? session.serverpod.getPassword('groqApiKey')
             : null,
       );
 }

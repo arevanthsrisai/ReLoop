@@ -252,9 +252,8 @@ void main() {
               if (a == 'login') return {'token': 'test'};
               if (a == 'scan') {
                 return {
-                  'materialCategory': 'Glass',
-                  'source': 'ReLoop classifier',
-                  'visibleCondition': 'Clean',
+                  'items':[{'materialCategory':'Glass','listingTitle':'Jar','visibleCondition':'Clean'}],
+                  'source':'Groq',
                 };
               }
               if (a == 'supply') posted = p;
@@ -278,7 +277,7 @@ void main() {
         await tapLabel(t, label);
       }
       expect(source, ImageSource.camera);
-      expect(find.textContaining('Source: ReLoop classifier'), findsOneWidget);
+      expect(find.textContaining('Source: Groq'), findsOneWidget);
       await tapLabel(t, 'Glass');
       await tapLabel(t, 'Metals');
       await t.enterText(find.byType(TextField).at(0), '5');

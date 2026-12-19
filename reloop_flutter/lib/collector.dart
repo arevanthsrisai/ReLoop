@@ -242,7 +242,7 @@ extension _Collector on _ExchangeState {
                   }
                   if (form.currentState!.validate()) Navigator.pop(ctx, true);
                 },
-                child: const Text('Accept opportunity'),
+                child: const Text('Request agreement'),
               ),
             ],
           );
@@ -479,6 +479,15 @@ extension _Collector on _ExchangeState {
 
   String _categoryOfSafe(dynamic m) => categoryOf(m);
 
+  List<Widget> collectorAgreementCards() => [
+    for(final a in (state['collectorAgreements'] as List? ?? []).reversed)
+      Card(child:ExpansionTile(title:Text('Collection proposal #${a['id']} · ${a['status']}'),subtitle:Text('${a['terms']['kg']} kg ${a['terms']['material']} → ${a['terms']['location']}'),children:[
+        ListTile(title:Text('${a['terms']['collectorModel']} · ${a['terms']['trip']}'),subtitle:Text('Buyer payment ₹${a['terms']['industryPayment']} · Supplier payments ₹${a['terms']['supplierPayments']} · Transport ₹${a['terms']['cost']}')),
+        for(final part in a['terms']['parts']) ListTile(title:Text('${part['name']} · ${part['location']}'),subtitle:Text('${part['kg']} kg at ₹${part['price']}/kg')),
+        if(a['status']=='Awaiting consent') Wrap(children:[for(final choice in [if(a['owner']==user['id']) 'cancel',if((a['parties'] as List).contains(user['id'])) ...[if(!(a['approvals'] as List).contains(user['id']))'approve','reject']]) TextButton(onPressed:busy?null:()=>update('collectorDecision',{'id':a['id'],'decision':choice}),child:Text(choice))]),
+      ])),
+  ];
+
   Widget collectorTripsPage() {
     final orders = (state['orders'] as List).cast<J>();
     final myTrips = (state['trips'] as List).cast<J>().where(mine).toList();
@@ -486,6 +495,7 @@ extension _Collector on _ExchangeState {
       'Trips',
       'Manage accepted opportunities, pickups, deliveries and your vehicle routes.',
       [
+        ...collectorAgreementCards(),
         if (orders.isEmpty && myTrips.isEmpty)
           tile(
             'No active trips yet',

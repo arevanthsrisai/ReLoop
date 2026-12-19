@@ -14,6 +14,7 @@ part 'operations.dart';
 part 'hubs.dart';
 part 'discover.dart';
 part 'collector.dart';
+part 'recurring.dart';
 
 const qualities = ['Mixed', 'Sorted', 'Ready'];
 const methods = [
@@ -174,8 +175,9 @@ class _ExchangeState extends State<Exchange> {
   bool get cityDemo => state['cityDemo'] == true;
   bool get simulation => demo || cityDemo;
   bool get judging => state['judging'] == true;
-  bool get isIndividual => user['role'] == 'Household' && !demo;
-  bool get isCollector => user['role'] == 'Collector' && !demo;
+  bool get legacyPetPractice => demo && (state['demands'] as List? ?? []).any((d)=>d['round']!=null || d['name']=='DEMO • River Polymers') || demo && state['legacyPetPractice']==true;
+  bool get isIndividual => user['role']=='Household' && !legacyPetPractice;
+  bool get isCollector => user['role'] == 'Collector' && !legacyPetPractice;
   bool get buyer => [
     'Household',
     'Commercial',
@@ -411,6 +413,7 @@ class _ExchangeState extends State<Exchange> {
       authError = '';
     });
     try {
+      final onboardIndustry = token.isEmpty && register && role == 'Industry';
       if (token.isEmpty) {
         final result = await send(register ? 'register' : 'login', {
           'email': email.text.trim().toLowerCase(),
@@ -431,6 +434,7 @@ class _ExchangeState extends State<Exchange> {
       state = current;
       live = current['host'] == true && !judging;
       if (current['locked'] == false && publicMarket) fetchExamples();
+      if (onboardIndustry) WidgetsBinding.instance.addPostFrameCallback((_) { if(mounted) openRecurring(); });
     } on FormatException catch (e) {
       if (e.message == 'Sign in again') {
         forget();
@@ -449,6 +453,8 @@ class _ExchangeState extends State<Exchange> {
       if (mounted) setState(() => busy = false);
     }
   }
+
+  void openRecurring() { Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RecurringPage(uid:user['id'],send:send))); }
 
   Widget loginFields() => AutofillGroup(
     child: Column(
@@ -621,6 +627,7 @@ class _ExchangeState extends State<Exchange> {
     bool photo = false,
     String purpose = 'Sell',
     String? material,
+    J? scanDraft,
   }) async {
     final trip = type == 'trip', supply = type == 'supply';
     final loc = TextEditingController(
@@ -640,18 +647,35 @@ class _ExchangeState extends State<Exchange> {
     String mat = material == null ? 'Plastics' : categoryOf(material),
         msg = '',
         cadence = 'Once';
-    bool scanning = false, allowFallback = false, localOnly = false;
+    bool scanning = false, localOnly = false, categoryEdited=false;
+    final scanQueue=<J>[];
+    final observationInputs=<String, TextEditingController>{};
+    final aiFields={'listingTitle':listingTitle,'description':desc,'probableSubtype':subtype,'visibleCondition':condition};
+    final suggested=<String,String>{}; String? cachedImage; List<J>? cachedItems;
+    String sellingUnit = 'kg'; bool unitEdited=false;
+    void applyItem(J item){
+      if(!unitEdited && !guided && ['kg','pieces','litres'].contains(item['recommendedUnit']))sellingUnit=item['recommendedUnit'];
+      for(final e in suggested.entries.toList()){if(!item.containsKey(e.key)){final c=aiFields[e.key]??observationInputs[e.key];if(c?.text==e.value)c?.clear();suggested.remove(e.key);}} 
+      if(!categoryEdited && kinds.contains(item['materialCategory']))mat=item['materialCategory'];
+      for(final entry in item.entries){if(entry.key=='materialCategory' || entry.key=='recommendedUnit' || entry.value is! String)continue;
+        final c=aiFields[entry.key]??observationInputs.putIfAbsent(entry.key,()=>TextEditingController());
+        if(c.text==(suggested[entry.key]??'')){c.text=entry.value;suggested[entry.key]=c.text;}
+      }
+    }
+    if(scanDraft!=null)applyItem(scanDraft);
     String grade = supply ? 'Mixed' : 'Any', plan = 'Auto';
+
     J? priceGuide;
     var guideKey = '';
     var dialogOpen = true;
     Future<void> loadGuide(StateSetter refresh) async {
       if (!supply || purpose != 'Sell') return;
-      final nextKey = '$mat|$grade|${loc.text.trim()}';
+      final nextKey = '$mat|$sellingUnit|$grade|${loc.text.trim()}';
       if (guideKey == nextKey) return;
       guideKey = nextKey;
       try {
         final res = await send('priceGuide', {
+          'unit':sellingUnit,
           'material': mat,
           'quality': grade,
           'location': loc.text.trim(),
@@ -672,8 +696,8 @@ class _ExchangeState extends State<Exchange> {
             ? await widget.pickPhoto!(source)
             : await ImagePicker().pickImage(
                 source: source,
-                maxWidth: 720,
-                maxHeight: 720,
+                maxWidth: 1600,
+                                maxHeight: 1600,
                 imageQuality: 70,
               );
         if (!ctx.mounted || f == null) return;
@@ -685,25 +709,17 @@ class _ExchangeState extends State<Exchange> {
             'Use a smaller photo or enter details manually.',
           );
         }
-        final result = await send('scan', {
-          'image': bytes,
-          'allowVisionFallback': allowFallback,
-          'mime': mime,
-        });
-        if (!ctx.mounted) return;
-        final known =
-            result['materialCategory'] != null &&
-            result['materialCategory'] != 'Unknown';
-        mat = known ? categoryOf(result['materialCategory']) : 'Miscellaneous';
-        listingTitle.text = result['listingTitle'] ?? '';
-        subtype.text = result['probableSubtype'] ?? '';
-        condition.text = result['visibleCondition'] ?? '';
-        recovery.text = (result['suggestedRecoveryMethods'] ?? const []).join(
-          '; ',
-        );
-        desc.text = result['description'] ?? '';
-        msg =
-            "Source: ${result['source'] ?? 'not reported'}. ${known ? 'Check the suggestion' : 'Material uncertain. Try a brighter photo of one item, or choose Miscellaneous'} and correct the fields below before publishing.${!known || mat == 'Plastics' || guided ? ' For bottles, use PET only for marking 1, HDPE for 2. Otherwise keep Plastic if confirmed.' : ''}";
+        final List<J> items;
+        if(cachedImage==bytes && cachedItems!=null){items=cachedItems!;}else{
+          final result=await send('scan',{'image':bytes,'mime':mime});
+          items=(result['items'] as List).cast<J>();cachedImage=bytes;cachedItems=items;
+        }
+        if(!ctx.mounted)return;
+        if(items.isEmpty){msg='No identifiable material. Enter details manually.';return;}
+        final selected=<int>{0};
+        if(items.length>1){final ok=await showDialog<bool>(context:ctx,builder:(c)=>StatefulBuilder(builder:(c,change)=>AlertDialog(title:const Text('Select listing drafts'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[for(var i=0;i<items.length;i++) CheckboxListTile(title:Text(items[i]['listingTitle']),value:selected.contains(i),onChanged:(v)=>change((){if(v==true){selected.add(i);}else{selected.remove(i);}}))])),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Cancel')),FilledButton(onPressed:selected.isEmpty?null:()=>Navigator.pop(c,true),child:const Text('Review drafts'))])));if(ok!=true||!ctx.mounted)return;}
+        final picks=selected.map((i)=>items[i]).toList();applyItem(picks.first);scanQueue..clear()..addAll(picks.skip(1));
+        msg='Source: Groq. Review suggestions and enter the actual quantity. Each selected draft is published separately.';
       } on FormatException catch (e) {
         msg = e.message;
       } catch (_) {
@@ -753,7 +769,7 @@ class _ExchangeState extends State<Exchange> {
                     const Text('Identifying…'),
                   ],
                   const Text(
-                    'Optional: photos go to NVIDIA for identification. Avoid personal details. Check the result before posting.',
+                    'Optional: photos go to Groq for identification. Avoid personal details. Check the result before posting.',
                   ),
                   if (msg.isNotEmpty)
                     Text(msg, style: const TextStyle(color: forest)),
@@ -764,7 +780,7 @@ class _ExchangeState extends State<Exchange> {
                     kinds,
                     mat,
                     'Material',
-                    (v) => refresh(() => mat = v),
+                    (v) => refresh(() {mat = v;categoryEdited=true;}),
                   ),
                 if (supply && !guided) ...[
                   const Text(
@@ -847,9 +863,10 @@ class _ExchangeState extends State<Exchange> {
                     ),
                   ],
                 ],
+                if(!guided && !trip) DropdownButtonFormField<String>(key:ValueKey(sellingUnit),initialValue:sellingUnit, decoration:const InputDecoration(labelText:'Selling unit'),items:[for(final v in ['kg','pieces','litres']) DropdownMenuItem(value:v,child:Text(v))],onChanged:(v){if(v!=null){refresh((){unitEdited=true;sellingUnit=v;priceGuide=null;});loadGuide(refresh);}}),
                 field(
                   kg,
-                  trip ? 'Capacity (kg)' : 'Quantity (kg)',
+                  trip ? 'Capacity (kg)' : 'Quantity ($sellingUnit)',
                   onChanged: (_) => refresh(() {}),
                   numeric: true,
                 ),
@@ -869,7 +886,7 @@ class _ExchangeState extends State<Exchange> {
                             children: [
                               if (priceGuide!['sufficient'] == true) ...[
                                 Text(
-                                  'Competitive range: ₹${priceGuide!['minPrice']} – ₹${priceGuide!['maxPrice']}/kg · Suggested: ₹${priceGuide!['suggestedPrice']}/kg',
+                                  'Competitive range: ₹${priceGuide!['minPrice']} – ₹${priceGuide!['maxPrice']}/$sellingUnit · Suggested: ₹${priceGuide!['suggestedPrice']}/$sellingUnit',
                                   style: const TextStyle(
                                     color: forest,
                                     fontWeight: FontWeight.w700,
@@ -883,7 +900,7 @@ class _ExchangeState extends State<Exchange> {
                                 const SizedBox(height: 6),
                                 ActionChip(
                                   label: Text(
-                                    'Use ₹${priceGuide!['suggestedPrice']}/kg',
+                                    'Use ₹${priceGuide!['suggestedPrice']}/$sellingUnit',
                                   ),
                                   onPressed: () {
                                     price.text =
@@ -904,7 +921,7 @@ class _ExchangeState extends State<Exchange> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 16),
                       child: Text(
-                        estimate(state['supplies'], mat, int.tryParse(kg.text)),
+                        estimate(state['supplies'], mat, int.tryParse(kg.text),sellingUnit),
                         style: const TextStyle(
                           color: forest,
                           fontWeight: FontWeight.w600,
@@ -918,8 +935,8 @@ class _ExchangeState extends State<Exchange> {
                     trip
                         ? 'Transport quote (₹)'
                         : supply
-                        ? 'Asking price (₹/kg)'
-                        : 'Buyer offer (₹/kg)',
+                        ? 'Asking price (₹/$sellingUnit)'
+                        : 'Buyer offer (₹/$sellingUnit)',
                     numeric: true,
                   ),
                 field(loc, trip ? 'Destination city' : 'City'),
@@ -1005,19 +1022,7 @@ class _ExchangeState extends State<Exchange> {
                       ),
                       field(recovery, 'Recovery methods (separate with ;)'),
                       field(desc, 'Description'),
-                      CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        value: allowFallback,
-                        onChanged: scanning
-                            ? null
-                            : (v) => refresh(() => allowFallback = v ?? false),
-                        title: const Text(
-                          'Allow another hosted vision provider if configured',
-                        ),
-                        subtitle: const Text(
-                          'Optional. Otherwise only NVIDIA and the ReLoop classifier are used.',
-                        ),
-                      ),
+                      for(final e in observationInputs.entries) field(e.value, 'Suggested ${e.key} (unverified)'),
                     ],
                   ),
                 ],
@@ -1083,6 +1088,7 @@ class _ExchangeState extends State<Exchange> {
                               delivery.text.trim().isNotEmpty)
                             'deliveryCost': int.parse(delivery.text),
                         },
+                        if(!trip) 'unit':sellingUnit,
                         trip ? 'capacity' : 'kg': int.parse(kg.text),
                         trip ? 'cost' : 'price': purpose == 'Sell'
                             ? int.parse(price.text)
@@ -1090,6 +1096,7 @@ class _ExchangeState extends State<Exchange> {
                         'location': loc.text,
                         'km': int.tryParse(km.text),
                         'description': desc.text,
+                        for(final e in observationInputs.entries) if(e.value.text.trim().isNotEmpty) e.key:e.value.text.trim(),
                         'listingTitle': listingTitle.text,
                         'probableSubtype': subtype.text,
                         'visibleCondition': condition.text,
@@ -1137,6 +1144,7 @@ class _ExchangeState extends State<Exchange> {
         }
       }
     }
+    if(data!=null){for(final item in scanQueue){if(!mounted)break;await create('supply',purpose:purpose,scanDraft:item);}}
   }
 
   Future<void> match(J d) async {
@@ -1161,13 +1169,13 @@ class _ExchangeState extends State<Exchange> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, refresh) => AlertDialog(
           scrollable: true,
-          title: Text('${d['material']} • ${d['kg']} kg requested'),
+          title: Text('${d['material']} • ${d['kg']} ${d['unit'] ?? 'kg'} requested'),
           content: SizedBox(
             width: 460,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                title('${d['kg'] - r['left']} kg matched'),
+                title('${d['kg'] - r['left']} ${d['unit'] ?? 'kg'} matched'),
                 Text(
                   r['explanation'] ??
                       'Same material, within budget • lowest price first',
@@ -1180,15 +1188,15 @@ class _ExchangeState extends State<Exchange> {
                     contentPadding: EdgeInsets.zero,
                     title: Text(x['name']),
                     subtitle: Text(
-                      "${x['location']}${(x['hub'] ?? '') == '' ? '' : ' · ${x['hub']}'} · ₹${x['price'] ?? d['price']}/kg${partInfo(x)}",
+                      "${x['location']}${(x['hub'] ?? '') == '' ? '' : ' · ${x['hub']}'} · ₹${x['price'] ?? d['price']}/${d['unit'] ?? 'kg'}${partInfo(x)}",
                     ),
-                    trailing: Text("${x['kg']} kg"),
+                    trailing: Text("${x['kg']} ${d['unit'] ?? 'kg'}"),
                   ),
                 if (r['left'] > 0)
                   Text(
                     canBook
-                        ? "Book $bookable kg now. ${r['left']} kg will remain open."
-                        : "Still needed: ${r['left']} kg. Add more supply to book.",
+                        ? "Book $bookable ${d['unit'] ?? 'kg'} now. ${r['left']} ${d['unit'] ?? 'kg'} will remain open."
+                        : "Still needed: ${r['left']} ${d['unit'] ?? 'kg'}. Add more supply to book.",
                     style: const TextStyle(
                       color: forest,
                       fontWeight: FontWeight.bold,
@@ -1549,6 +1557,7 @@ class _ExchangeState extends State<Exchange> {
       heading,
       hint,
       [
+        if(supply) ...collectorAgreementCards(),
         if (supply) ...[
           if (cityDemo) collectionGuide(),
           if (publicMarket && offers.isEmpty) quickActions(),
@@ -1628,8 +1637,8 @@ class _ExchangeState extends State<Exchange> {
               children: [
                 for (final d in opportunities())
                   tile(
-                    "${d['material']} · ${d['kg']} kg",
-                    "${d['name']} • ${d['location']} • ₹${d['price']}/kg",
+                    "${d['material']} · ${d['kg']} ${d['unit'] ?? 'kg'}",
+                    "${d['name']} • ${d['location']} • ₹${d['price']}/${d['unit'] ?? 'kg'}",
                     button: TextButton(
                       onPressed: () => match(d),
                       child: const Text('View collection'),
@@ -1826,12 +1835,12 @@ class _ExchangeState extends State<Exchange> {
                   ),
                 )
               : tile(
-                  "${v['listingTitle'] ?? v['material']}  ·  ${v['kg']} kg",
+                  "${v['listingTitle'] ?? v['material']}  ·  ${v['kg']} ${v['unit'] ?? 'kg'}",
                   "${organisation(v)} • ${v['location']}\n${v['intent'] == 'Collect'
                       ? 'Pickup requested · Free'
                       : v['intent'] == 'Donate'
                       ? 'Free donation'
-                      : '₹${v['price']}/kg'}  ${v['description'] ?? ''}${listingGrade(v, supply)}\n${[if (v['listingTitle'] != null) v['material'], v['probableSubtype'], v['visibleCondition'], ...?(v['suggestedRecoveryMethods'] as List?)].whereType<String>().where((s) => s.isNotEmpty).join(' · ')}${logistics(v).isEmpty ? '' : '\n${logistics(v)}'}",
+                      : '₹${v['price']}/${v['unit'] ?? 'kg'}'}  ${v['description'] ?? ''}${listingGrade(v, supply)}\n${[if (v['listingTitle'] != null) v['material'], v['probableSubtype'], v['visibleCondition'], ...?(v['suggestedRecoveryMethods'] as List?)].whereType<String>().where((s) => s.isNotEmpty).join(' · ')}${logistics(v).isEmpty ? '' : '\n${logistics(v)}'}",
                   image: v['image'],
                   button: Wrap(
                     spacing: 8,
@@ -2167,7 +2176,7 @@ class _ExchangeState extends State<Exchange> {
         PopupMenuButton<String>(
           tooltip: 'Profile',
           icon: const Icon(Icons.account_circle_outlined),
-          onSelected: (x) => x == 'pet'
+          onSelected: (x) => x == 'recurring' ? openRecurring() : x == 'pet'
               ? run(() async {
                   final next = await send('seed', {'demo': true});
                   demo = true;
@@ -2186,6 +2195,7 @@ class _ExchangeState extends State<Exchange> {
                 "${user['name']}\n${user['role']} · ${user['location']}",
               ),
             ),
+            if (user['role'] == 'Industry') const PopupMenuItem(value:'recurring',child:Text('Recurring materials & partners')),
             if (state['locked'] != true && !simulation)
               const PopupMenuItem(value: 'city', child: Text('Hyderabad demo')),
             if (publicMarket && state['locked'] == false)

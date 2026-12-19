@@ -156,15 +156,16 @@ J _metrics(List orders, int uid) {
   final collectorByMaterial = <String, int>{};
   final collectorBuyerCounts = <String, int>{};
   for (final J o in orders) {
-    if (['Collected', 'Delivered', 'Rejected'].contains(o['status']))
+    final mass=_unit(o)=='kg';
+    if (mass && ['Collected', 'Delivered', 'Rejected'].contains(o['status']))
       collected +=
           (o['kg'] as int) +
           (o['status'] == 'Delivered' ? (o['rejectedKg'] ?? 0) as int : 0);
-    rejected += o['status'] == 'Rejected'
+    if(mass) rejected += o['status'] == 'Rejected'
         ? o['kg'] as int
         : (o['rejectedKg'] ?? 0) as int;
     if (o['status'] != 'Delivered') continue;
-    final kg = o['kg'] as int;
+    final kg = mass ? o['kg'] as int : 0;
     delivered += kg;
     baseline += o['solo'] as int;
     freight += o['cost'] as int;
@@ -206,14 +207,14 @@ J _metrics(List orders, int uid) {
         final pkg = p['kg'] as int;
         handling += (p['handlingShare'] ?? 0) as int;
         proceeds += pkg * ((p['price'] ?? 0) as int);
-        personalSoldKg += pkg;
+        personalSoldKg += mass ? pkg : 0;
         final mat = _categoryOf(o['material']);
-        personalSoldByMaterial[mat] = (personalSoldByMaterial[mat] ?? 0) + pkg;
+        personalSoldByMaterial[mat] = (personalSoldByMaterial[mat] ?? 0) + (mass ? pkg : 0);
       }
     }
     if (soldInOrder) personalCompletedSales++;
     final method = o['method'];
-    if (!counts.containsKey(method) || o['recoveredAt'] == null) continue;
+    if (!mass || !counts.containsKey(method) || o['recoveredAt'] == null) continue;
     counts[method] = counts[method]! + kg;
     if (method == 'Dispose') continue;
     recovered += kg;
@@ -285,11 +286,11 @@ List<String> _notices(List orders, List offers, int uid) => [
     if (o['owner'] == uid ||
         o['carrier'] == uid ||
         o['parts'].any((p) => p['owner'] == uid || p['hubOwner'] == uid))
-      "#${o['id']} · ${o['kg']} kg ${o['material']} · ${o['method'] ?? o['status']}${o['owner'] == uid && o['status'] == 'Delivered' && o['method'] == null ? ' — confirm recovery' : ''}",
-  for (final o in offers.reversed)
+      "#${o['id']} · ${o['kg']} ${o['unit'] ?? 'kg'} ${o['material']} · ${o['method'] ?? o['status']}${o['owner'] == uid && o['status'] == 'Delivered' && o['method'] == null ? ' — confirm recovery' : ''}",
+  for (final o in offers.reversed.where((o)=>o['agreement']!=true))
     if (o['owner'] == uid ||
         o['seller'] == uid ||
         o['buyerId'] == uid ||
         o['sellerId'] == uid)
-      "${o['direction'] == 'sell' ? 'Sale proposal' : 'Purchase proposal'} #${o['id']} · ${o['kg']} kg ${o['material'] ?? ''} at ₹${o['price']}/kg · ${o['status']}${o['awaitingParty'] == uid && ['Pending', 'Countered', 'Shortlisted'].contains(o['status']) ? ' — your response needed' : ''}",
+      "${o['direction'] == 'sell' ? 'Sale proposal' : 'Purchase proposal'} #${o['id']} · ${o['kg']} ${o['unit'] ?? 'kg'} ${o['material'] ?? ''} at ₹${o['price']}/${o['unit'] ?? 'kg'} · ${o['status']}${o['awaitingParty'] == uid && ['Pending', 'Countered', 'Shortlisted'].contains(o['status']) ? ' — your response needed' : ''}",
 ];
