@@ -10,9 +10,41 @@ ThemeData loopTheme() => ThemeData(
     primary: forest,
     surface: Colors.white,
   ),
-  scaffoldBackgroundColor: const Color(0xfff6f9f4),
+  scaffoldBackgroundColor: const Color(0xfff3f7f5),
   dividerTheme: const DividerThemeData(color: Color(0xffdbe5dc), space: 1),
+  appBarTheme: const AppBarTheme(
+    backgroundColor: Colors.white,
+    foregroundColor: forest,
+    surfaceTintColor: Colors.transparent,
+    centerTitle: false,
+  ),
+  snackBarTheme: const SnackBarThemeData(
+    behavior: SnackBarBehavior.fixed,
+    backgroundColor: Color(0xff143d34),
+  ),
+  chipTheme: ChipThemeData(
+    selectedColor: const Color(0xffd9f3e6),
+    backgroundColor: Colors.white,
+    side: const BorderSide(color: Color(0xffc8dcd2)),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+  ),
   textTheme: const TextTheme(
+    titleLarge: TextStyle(
+      fontSize: 21,
+      letterSpacing: -.45,
+      fontWeight: FontWeight.w700,
+      color: forest,
+    ),
+    titleMedium: TextStyle(
+      fontSize: 16,
+      fontWeight: FontWeight.w600,
+      color: forest,
+    ),
+    labelLarge: TextStyle(
+      fontSize: 14,
+      fontWeight: FontWeight.w600,
+      letterSpacing: 0,
+    ),
     bodyMedium: TextStyle(fontSize: 14, height: 1.45, color: Color(0xff203f34)),
     bodyLarge: TextStyle(fontSize: 16, height: 1.4, color: Color(0xff203f34)),
   ),
@@ -20,7 +52,7 @@ ThemeData loopTheme() => ThemeData(
     style: OutlinedButton.styleFrom(
       minimumSize: const Size(48, 46),
       side: const BorderSide(color: Color(0xff9cb8aa)),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     ),
   ),
   dialogTheme: const DialogThemeData(
@@ -35,30 +67,38 @@ ThemeData loopTheme() => ThemeData(
     elevation: 0,
     color: Colors.white,
     shape: RoundedRectangleBorder(
-      side: const BorderSide(color: Color(0xffe0e6de)),
+      side: const BorderSide(color: Color(0xffd9e5df)),
       borderRadius: BorderRadius.circular(12),
     ),
   ),
   filledButtonTheme: FilledButtonThemeData(
     style: FilledButton.styleFrom(
       minimumSize: const Size(64, 48),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     ),
   ),
   inputDecorationTheme: InputDecorationTheme(
+    focusedBorder: OutlineInputBorder(
+      borderSide: const BorderSide(color: forest, width: 2),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    floatingLabelStyle: const TextStyle(
+      color: forest,
+      fontWeight: FontWeight.w600,
+    ),
     enabledBorder: OutlineInputBorder(
       borderSide: const BorderSide(color: Color(0xff99b2a5)),
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(12),
     ),
     errorMaxLines: 4,
     filled: true,
     fillColor: Colors.white,
-    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
   ),
   navigationBarTheme: const NavigationBarThemeData(
     backgroundColor: Colors.white,
     height: 70,
-    indicatorColor: Color(0xffdcf4cd),
+    indicatorColor: Color(0xffccefdc),
     elevation: 0,
   ),
 );
@@ -128,6 +168,7 @@ class LoopShellState extends State<LoopShell> {
           appBar: AppBar(
             backgroundColor: forest,
             foregroundColor: Colors.white,
+            titleTextStyle: const TextStyle(color: Colors.white, fontSize: 22),
             actionsIconTheme: const IconThemeData(color: Colors.white),
             actionsPadding: const EdgeInsets.only(right: 4),
             titleSpacing: MediaQuery.sizeOf(context).width < 420 ? 8 : 20,
@@ -177,7 +218,7 @@ class LoopShellState extends State<LoopShell> {
                         ? 284
                         : 206,
                     child: Material(
-                      color: const Color(0xffedf5eb),
+                      color: const Color(0xfffbfdfc),
                       child: ListView(
                         padding: const EdgeInsets.all(14),
                         children: [
@@ -196,11 +237,23 @@ class LoopShellState extends State<LoopShell> {
                           for (int i = 0; i < tabs.length; i++)
                             ListTile(
                               leading: Icon(icons[i]),
-                              title: Text(tabs[i]),
+                              title: Text(
+                                tabs[i],
+                                style: TextStyle(
+                                  fontWeight: safeIndex == i
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                              selectedColor: forest,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              horizontalTitleGap: 10,
                               selected: safeIndex == i,
-                              selectedTileColor: const Color(0xffcdebc2),
+                              selectedTileColor: const Color(0xffdcf3e7),
                               shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
+                                borderRadius: BorderRadius.circular(12),
                               ),
                               onTap: () => select(i),
                             ),
@@ -214,7 +267,13 @@ class LoopShellState extends State<LoopShell> {
                     sizing: StackFit.expand,
                     children: [
                       for (final (i, page) in widget.pages.indexed)
-                        ExcludeFocus(excluding: i != safeIndex, child: page),
+                        TickerMode(
+                          enabled: i == safeIndex,
+                          child: ExcludeFocus(
+                            excluding: i != safeIndex,
+                            child: page,
+                          ),
+                        ),
                     ],
                   ),
                 ),

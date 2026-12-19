@@ -86,9 +86,7 @@ class ProfilePage extends StatefulWidget {
 class _ProfilePageState extends State<ProfilePage> {
   late J _state = widget.initialState;
   late final _name = TextEditingController(text: '${_u['name'] ?? ''}');
-  late final _location = TextEditingController(
-    text: '${_u['location'] ?? ''}',
-  );
+  late final _location = TextEditingController(text: '${_u['location'] ?? ''}');
   late final _phone = TextEditingController(text: '${_u['phone'] ?? ''}');
   late final _bio = TextEditingController(text: '${_u['bio'] ?? ''}');
   late final _vehicle = TextEditingController(text: '${_u['vehicle'] ?? ''}');
@@ -110,8 +108,7 @@ class _ProfilePageState extends State<ProfilePage> {
   String? _feedback;
   bool _isError = false;
 
-  J get _u =>
-      _state['user'] is Map ? J.from(_state['user'] as Map) : const {};
+  J get _u => _state['user'] is Map ? J.from(_state['user'] as Map) : const {};
   bool get _locked => _state['locked'] == true;
   String get _role => '${_u['role'] ?? 'Household'}';
 
@@ -252,7 +249,7 @@ class _ProfilePageState extends State<ProfilePage> {
           _state = next;
           _syncFromUser();
           if (!silentSuccess) {
-            _feedback = customMsg ?? 'Profile saved to database.';
+            _feedback = customMsg ?? 'Profile saved.';
             _isError = false;
           }
         });
@@ -270,7 +267,11 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   String _initials(String name) {
-    final parts = name.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    final parts = name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((e) => e.isNotEmpty)
+        .toList();
     if (parts.isEmpty) return 'RL';
     if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
     return (parts.first[0] + parts.last[0]).toUpperCase();
@@ -278,8 +279,11 @@ class _ProfilePageState extends State<ProfilePage> {
 
   @override
   Widget build(BuildContext context) {
+    final narrow = MediaQuery.sizeOf(context).width < 620;
     final u = _u;
-    final avatarUrl = _removeAvatar ? null : widget.lotImageUrl(_avatar, thumb: true);
+    final avatarUrl = _removeAvatar
+        ? null
+        : widget.lotImageUrl(_avatar, thumb: true);
     final roleLabel = _role == 'Household' ? 'Individual / Household' : _role;
     final geoSummary = _geo == null
         ? 'No exact map pin set'
@@ -295,16 +299,28 @@ class _ProfilePageState extends State<ProfilePage> {
         title: const Text('Profile & Settings'),
         actions: [
           if (widget.onRestartGuide != null)
-            TextButton.icon(
-              onPressed: widget.onRestartGuide,
-              icon: const Icon(Icons.explore_outlined, size: 18),
-              label: const Text('Restart guide'),
-            ),
-          TextButton.icon(
-            onPressed: widget.onSignOut,
-            icon: const Icon(Icons.logout, size: 18),
-            label: const Text('Sign out'),
-          ),
+            narrow
+                ? IconButton(
+                    tooltip: 'Restart guide',
+                    onPressed: widget.onRestartGuide,
+                    icon: const Icon(Icons.explore_outlined),
+                  )
+                : TextButton.icon(
+                    onPressed: widget.onRestartGuide,
+                    icon: const Icon(Icons.explore_outlined),
+                    label: const Text('Restart guide'),
+                  ),
+          narrow
+              ? IconButton(
+                  tooltip: 'Sign out',
+                  onPressed: widget.onSignOut,
+                  icon: const Icon(Icons.logout),
+                )
+              : TextButton.icon(
+                  onPressed: widget.onSignOut,
+                  icon: const Icon(Icons.logout),
+                  label: const Text('Sign out'),
+                ),
           const SizedBox(width: 8),
         ],
       ),
@@ -312,8 +328,17 @@ class _ProfilePageState extends State<ProfilePage> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 920),
           child: ListView(
-            padding: const EdgeInsets.all(20),
+            padding: EdgeInsets.all(narrow ? 12 : 24),
             children: [
+              if (widget.onRestartGuide != null && !_locked)
+                const ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.explore_outlined),
+                  title: Text('Demo guide'),
+                  subtitle: Text(
+                    'Review your role and activity here. Restart the guide to return to the first marketplace step.',
+                  ),
+                ),
               if (_locked)
                 Container(
                   margin: const EdgeInsets.only(bottom: 16),
@@ -343,13 +368,17 @@ class _ProfilePageState extends State<ProfilePage> {
                     color: _isError ? Colors.red.shade50 : mint,
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: _isError ? Colors.red.shade200 : forest.withValues(alpha: 0.35),
+                      color: _isError
+                          ? Colors.red.shade200
+                          : forest.withValues(alpha: 0.35),
                     ),
                   ),
                   child: Row(
                     children: [
                       Icon(
-                        _isError ? Icons.error_outline : Icons.check_circle_outline,
+                        _isError
+                            ? Icons.error_outline
+                            : Icons.check_circle_outline,
                         color: _isError ? Colors.red.shade700 : forest,
                       ),
                       const SizedBox(width: 10),
@@ -371,8 +400,9 @@ class _ProfilePageState extends State<ProfilePage> {
                           CircleAvatar(
                             radius: 40,
                             backgroundColor: mint,
-                            backgroundImage:
-                                avatarUrl != null ? NetworkImage(avatarUrl) : null,
+                            backgroundImage: avatarUrl != null
+                                ? NetworkImage(avatarUrl)
+                                : null,
                             child: avatarUrl == null
                                 ? Text(
                                     _initials('${u['name'] ?? ''}'),
@@ -386,20 +416,26 @@ class _ProfilePageState extends State<ProfilePage> {
                           ),
                           if (_uploadingPhoto)
                             const Positioned.fill(
-                              child: Center(child: CircularProgressIndicator(strokeWidth: 2.5)),
+                              child: Center(
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.5,
+                                ),
+                              ),
                             ),
                         ],
                       ),
                       ConstrainedBox(
-                        constraints: const BoxConstraints(minWidth: 220, maxWidth: 460),
+                        constraints: const BoxConstraints(
+                          minWidth: 220,
+                          maxWidth: 460,
+                        ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
                               '${u['name'] ?? ''}',
-                              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                                fontWeight: FontWeight.w800,
-                              ),
+                              style: Theme.of(context).textTheme.headlineSmall
+                                  ?.copyWith(fontWeight: FontWeight.w800),
                             ),
                             const SizedBox(height: 6),
                             Wrap(
@@ -418,8 +454,13 @@ class _ProfilePageState extends State<ProfilePage> {
                                   label: Text(roleLabel),
                                 ),
                                 Chip(
-                                  avatar: const Icon(Icons.place_outlined, size: 16),
-                                  label: Text('${u['location'] ?? 'Location not set'}'),
+                                  avatar: const Icon(
+                                    Icons.place_outlined,
+                                    size: 16,
+                                  ),
+                                  label: Text(
+                                    '${u['location'] ?? 'Location not set'}',
+                                  ),
                                 ),
                               ],
                             ),
@@ -427,9 +468,8 @@ class _ProfilePageState extends State<ProfilePage> {
                               const SizedBox(height: 6),
                               Text(
                                 '${u['email']}',
-                                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                  color: Colors.black54,
-                                ),
+                                style: Theme.of(context).textTheme.bodyMedium
+                                    ?.copyWith(color: Colors.black54),
                               ),
                             ],
                           ],
@@ -441,14 +481,26 @@ class _ProfilePageState extends State<ProfilePage> {
                           runSpacing: 8,
                           children: [
                             OutlinedButton.icon(
-                              onPressed: _uploadingPhoto ? null : _pickAndUploadAvatar,
-                              icon: const Icon(Icons.photo_camera_outlined, size: 18),
-                              label: Text(_avatar == null ? 'Upload photo' : 'Change photo'),
+                              onPressed: _uploadingPhoto || _saving
+                                  ? null
+                                  : _pickAndUploadAvatar,
+                              icon: const Icon(
+                                Icons.photo_camera_outlined,
+                                size: 18,
+                              ),
+                              label: Text(
+                                _avatar == null
+                                    ? 'Upload photo'
+                                    : 'Change photo',
+                              ),
                             ),
                             if (_avatar != null && !_removeAvatar)
                               TextButton(
                                 onPressed: () => setState(() {
                                   _removeAvatar = true;
+                                  _feedback =
+                                      'Save changes to remove your photo.';
+                                  _isError = false;
                                 }),
                                 child: const Text('Remove'),
                               ),
@@ -469,9 +521,8 @@ class _ProfilePageState extends State<ProfilePage> {
                     children: [
                       Text(
                         'Account & Location Details',
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w700),
                       ),
                       const SizedBox(height: 14),
                       TextField(
@@ -504,9 +555,8 @@ class _ProfilePageState extends State<ProfilePage> {
                       const SizedBox(height: 6),
                       Text(
                         'Map pin: $geoSummary',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: Colors.black54,
-                        ),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: Colors.black54),
                       ),
                       const SizedBox(height: 12),
                       TextField(
@@ -532,9 +582,8 @@ class _ProfilePageState extends State<ProfilePage> {
                         const SizedBox(height: 16),
                         Text(
                           'Collector Vehicle & Service Area',
-                          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w700),
                         ),
                         const SizedBox(height: 10),
                         Wrap(
@@ -589,9 +638,8 @@ class _ProfilePageState extends State<ProfilePage> {
                     children: [
                       Text(
                         'Notifications & Privacy',
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w700),
                       ),
                       const SizedBox(height: 8),
                       SwitchListTile(
@@ -628,10 +676,28 @@ class _ProfilePageState extends State<ProfilePage> {
                             : (v) => setState(() => _approxPublic = v),
                       ),
                       const SizedBox(height: 14),
-                      Row(
+                      if (_feedback != null)
+                        Semantics(
+                          liveRegion: true,
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Text(
+                              _feedback!,
+                              style: TextStyle(
+                                color: _isError
+                                    ? Theme.of(context).colorScheme.error
+                                    : forest,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      Wrap(
                         children: [
                           FilledButton.icon(
-                            onPressed: (_locked || _saving) ? null : () => _save(),
+                            onPressed: (_locked || _saving || _uploadingPhoto)
+                                ? null
+                                : () => _save(),
                             icon: _saving
                                 ? const SizedBox(
                                     width: 16,
@@ -642,7 +708,9 @@ class _ProfilePageState extends State<ProfilePage> {
                                     ),
                                   )
                                 : const Icon(Icons.save_outlined),
-                            label: Text(_saving ? 'Saving...' : 'Save profile changes'),
+                            label: Text(
+                              _saving ? 'Saving...' : 'Save profile changes',
+                            ),
                           ),
                         ],
                       ),
@@ -665,7 +733,9 @@ class _ProfilePageState extends State<ProfilePage> {
         .toList();
     final orders = (_state['orders'] as List? ?? const [])
         .whereType<Map>()
-        .where((e) => e['buyer'] == uid || e['seller'] == uid || e['carrier'] == uid)
+        .where(
+          (e) => e['buyer'] == uid || e['seller'] == uid || e['carrier'] == uid,
+        )
         .toList();
     final personal = _state['personal'] is Map
         ? J.from(_state['personal'] as Map)
@@ -675,7 +745,10 @@ class _ProfilePageState extends State<ProfilePage> {
         : const <String, dynamic>{};
     final partners = (_state['partnerships'] as List? ?? const [])
         .whereType<Map>()
-        .where((e) => e['buyer'] == uid || e['seller'] == uid || e['collector'] == uid)
+        .where(
+          (e) =>
+              e['buyer'] == uid || e['seller'] == uid || e['collector'] == uid,
+        )
         .toList();
     final recurring = (_state['recurringProfiles'] as List? ?? const [])
         .whereType<Map>()
@@ -683,25 +756,23 @@ class _ProfilePageState extends State<ProfilePage> {
         .toList();
 
     Widget statChip(String label, String value) => Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: mint.withValues(alpha: 0.45),
-            borderRadius: BorderRadius.circular(12),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: mint.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            value,
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w800, color: forest),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                value,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  color: forest,
-                ),
-              ),
-              Text(label, style: Theme.of(context).textTheme.bodySmall),
-            ],
-          ),
-        );
+          Text(label, style: Theme.of(context).textTheme.bodySmall),
+        ],
+      ),
+    );
 
     if (_role == 'Collector') {
       return Card(
@@ -712,21 +783,35 @@ class _ProfilePageState extends State<ProfilePage> {
             children: [
               Text(
                 'Collector Activity & Partners',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 12),
               Wrap(
                 spacing: 10,
                 runSpacing: 10,
                 children: [
-                  statChip('Completed collections', '${collector['completedCollections'] ?? 0}'),
-                  statChip('Total earnings', 'INR ${collector['earnings'] ?? 0}'),
+                  statChip(
+                    'Completed collections',
+                    '${collector['completedCollections'] ?? 0}',
+                  ),
+                  statChip(
+                    'Total earnings',
+                    'INR ${collector['earnings'] ?? 0}',
+                  ),
                   statChip('Expenses', 'INR ${collector['expenses'] ?? 0}'),
-                  statChip('Net earnings', 'INR ${collector['netEarnings'] ?? 0}'),
-                  statChip('Transported', '${collector['transportedKg'] ?? 0} kg'),
-                  statChip('Recurring partners', '${collector['recurringPartners'] ?? partners.length}'),
+                  statChip(
+                    'Net earnings',
+                    'INR ${collector['netEarnings'] ?? 0}',
+                  ),
+                  statChip(
+                    'Transported',
+                    '${collector['transportedKg'] ?? 0} kg',
+                  ),
+                  statChip(
+                    'Recurring partners',
+                    '${collector['recurringPartners'] ?? partners.length}',
+                  ),
                 ],
               ),
             ],
@@ -736,8 +821,12 @@ class _ProfilePageState extends State<ProfilePage> {
     }
 
     if (_role == 'Industry') {
-      final required = recurring.where((e) => e['direction'] == 'require').toList();
-      final waste = recurring.where((e) => e['direction'] == 'generate').toList();
+      final required = recurring
+          .where((e) => e['direction'] == 'require')
+          .toList();
+      final waste = recurring
+          .where((e) => e['direction'] == 'generate')
+          .toList();
       return Card(
         child: Padding(
           padding: const EdgeInsets.all(20),
@@ -749,9 +838,8 @@ class _ProfilePageState extends State<ProfilePage> {
                   Expanded(
                     child: Text(
                       'Industry Material Streams & Partnerships',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
                     ),
                   ),
                   FilledButton.tonalIcon(
@@ -778,11 +866,17 @@ class _ProfilePageState extends State<ProfilePage> {
       );
     }
 
-    final activeSupply = listings.where((e) => e['type'] == 'supply' && e['status'] == 'open').length;
-    final activeDemand = listings.where((e) => e['type'] == 'demand' && e['status'] == 'open').length;
-    final completedTx = ((personal['completedSales'] as num?) ?? 0).toInt() +
+    final activeSupply = listings
+        .where((e) => e['type'] == 'supply' && e['status'] == 'open')
+        .length;
+    final activeDemand = listings
+        .where((e) => e['type'] == 'demand' && e['status'] == 'open')
+        .length;
+    final completedTx =
+        ((personal['completedSales'] as num?) ?? 0).toInt() +
         ((personal['completedPurchases'] as num?) ?? 0).toInt();
-    final recoveredKg = ((personal['soldKg'] as num?) ?? 0).toInt() +
+    final recoveredKg =
+        ((personal['soldKg'] as num?) ?? 0).toInt() +
         ((personal['purchasedKg'] as num?) ?? 0).toInt();
     return Card(
       child: Padding(
@@ -792,9 +886,8 @@ class _ProfilePageState extends State<ProfilePage> {
           children: [
             Text(
               'Individual Activity & Impact',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 12),
             Wrap(

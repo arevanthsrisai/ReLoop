@@ -9,7 +9,10 @@ Widget _osmAttribution() => const Align(
     color: Color(0xccffffff),
     child: Padding(
       padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      child: Text('© OpenStreetMap contributors', style: TextStyle(fontSize: 10)),
+      child: Text(
+        '© OpenStreetMap contributors',
+        style: TextStyle(fontSize: 10),
+      ),
     ),
   ),
 );
@@ -161,10 +164,14 @@ extension _Location on _ExchangeState {
   Widget marketplaceMapView(
     List<J> rows, {
     required bool isSupply,
+    required List<J> samples,
     J? selectedRow,
     required ValueChanged<J> onSelect,
   }) => _MarketplaceMapView(
     rows: rows,
+    example: selectedRow != null && samples.contains(selectedRow)
+        ? exampleCard(isSupply ? 'supplies' : 'demands', selectedRow)
+        : null,
     isSupply: isSupply,
     userGeo: user['geo'] is J ? user['geo'] as J : null,
     userLocation: user['location']?.toString(),
@@ -301,7 +308,8 @@ class _LocationPickerDialogState extends State<_LocationPickerDialog> {
     } catch (_) {
       if (mounted && seq == _reqSeq) {
         setState(
-          () => _statusMsg = 'Search unavailable. Tap the map or enter manually.',
+          () =>
+              _statusMsg = 'Search unavailable. Tap the map or enter manually.',
         );
       }
     } finally {
@@ -419,8 +427,9 @@ class _LocationPickerDialogState extends State<_LocationPickerDialog> {
                 ),
                 const SizedBox(width: 8),
                 FilledButton(
-                  onPressed:
-                      _searching ? null : () => _searchAddress(_searchCtrl.text),
+                  onPressed: _searching
+                      ? null
+                      : () => _searchAddress(_searchCtrl.text),
                   child: const Text('Search'),
                 ),
               ],
@@ -590,6 +599,7 @@ class _LocationPickerDialogState extends State<_LocationPickerDialog> {
 class _MarketplaceMapView extends StatefulWidget {
   const _MarketplaceMapView({
     required this.rows,
+    required this.example,
     required this.isSupply,
     required this.userGeo,
     required this.userLocation,
@@ -607,6 +617,7 @@ class _MarketplaceMapView extends StatefulWidget {
     required this.canPropose,
   });
   final List<J> rows;
+  final Widget? example;
   final bool isSupply;
   final J? userGeo;
   final String? userLocation;
@@ -615,7 +626,8 @@ class _MarketplaceMapView extends StatefulWidget {
   final LatLng Function(J?) defaultCenter;
   final double? Function(String?, String?) distanceKm;
   final String? Function(String?, {bool thumb}) lotImageUrl;
-  final Future<void> Function(String, {String? title, bool isDemo}) showFullImage;
+  final Future<void> Function(String, {String? title, bool isDemo})
+  showFullImage;
   final String Function(J) organisation;
   final Future<void> Function(J?, String?) showDirectionsMenu;
   final ValueChanged<J> onMakeOffer;
@@ -630,6 +642,7 @@ class _MarketplaceMapView extends StatefulWidget {
 class _MarketplaceMapViewState extends State<_MarketplaceMapView> {
   final _mapController = MapController();
   double _zoom = 11.5;
+  int? _viewport;
 
   @override
   void dispose() {
@@ -639,7 +652,11 @@ class _MarketplaceMapViewState extends State<_MarketplaceMapView> {
 
   List<List<J>> _clusterRows(List<J> mappable) {
     // Grid-based clustering scaled by zoom so dense areas stay fast and clean.
-    if (_zoom >= 14.5) return [for (final r in mappable) [r]];
+    if (_zoom >= 14.5) {
+      return [
+        for (final r in mappable) [r],
+      ];
+    }
     final cell = _zoom < 10 ? 0.08 : (_zoom < 12 ? 0.03 : 0.012);
     final buckets = <String, List<J>>{};
     for (final r in mappable) {
@@ -656,18 +673,53 @@ class _MarketplaceMapViewState extends State<_MarketplaceMapView> {
     final mappable = widget.rows
         .where(
           (r) =>
-              r['geo'] is J &&
-              r['geo']['lat'] is num &&
-              r['geo']['lng'] is num,
+              r['geo'] is J && r['geo']['lat'] is num && r['geo']['lng'] is num,
         )
         .toList();
     final initialCenter = widget.userGeo != null
         ? widget.defaultCenter(widget.userGeo)
         : (mappable.isNotEmpty
-            ? widget.defaultCenter(mappable.first['geo'] as J)
-            : widget.defaultCenter(null));
+              ? widget.defaultCenter(mappable.first['geo'] as J)
+              : widget.defaultCenter(null));
     final clusters = _clusterRows(mappable);
-    final mapHeight = MediaQuery.sizeOf(context).width < 520 ? 300.0 : 380.0;
+    final size = MediaQuery.sizeOf(context);
+    final mapHeight = (size.height * .48).clamp(
+      210.0,
+      size.width < 520 ? 350.0 : 480.0,
+    );
+    if (mappable.isEmpty) _viewport = null;
+    if (mappable.isEmpty) {
+      return const Card(
+        child: ListTile(
+          leading: Icon(Icons.location_off_outlined),
+          title: Text('No mapped posts'),
+          subtitle: Text(
+            'Switch to List view to see posts without a location pin, or reset your filters.',
+          ),
+        ),
+      );
+    }
+    final points = [
+      for (final r in mappable) widget.defaultCenter(r['geo'] as J),
+    ];
+    final fit = CameraFit.bounds(
+      bounds: LatLngBounds.fromPoints(points),
+      padding: const EdgeInsets.all(52),
+      maxZoom: 14,
+    );
+    final viewport = Object.hash(
+      size.width,
+      size.height,
+      Object.hashAll(points),
+    );
+    if (_viewport != viewport) {
+      _viewport = viewport;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _viewport == viewport && widget.rows.isNotEmpty) {
+          _mapController.fitCamera(fit);
+        }
+      });
+    }
     final sel = widget.selectedRow;
     final selThumb = sel != null
         ? widget.lotImageUrl(sel['image'] as String?, thumb: true)
@@ -739,11 +791,11 @@ class _MarketplaceMapViewState extends State<_MarketplaceMapView> {
                                 onTap: () => widget.onSelect(cluster.single),
                                 child: CircleAvatar(
                                   backgroundColor:
-                                      sel?['id'] == cluster.single['id']
-                                          ? const Color(0xff944216)
-                                          : (widget.isSupply
-                                              ? forest
-                                              : const Color(0xff2d6a4f)),
+                                      identical(sel, cluster.single)
+                                      ? const Color(0xff944216)
+                                      : (widget.isSupply
+                                            ? forest
+                                            : const Color(0xff2d6a4f)),
                                   child: Icon(
                                     widget.isSupply
                                         ? Icons.storefront
@@ -798,20 +850,22 @@ class _MarketplaceMapViewState extends State<_MarketplaceMapView> {
                     _mapController.camera.center,
                     (_zoom - 1).clamp(3, 18),
                   ),
-                  onRecenter: () => _mapController.move(initialCenter, 11.5),
+                  onRecenter: () => _mapController.fitCamera(fit),
                 ),
               ],
             ),
           ),
         ),
-        if (mappable.isEmpty)
-          const Padding(
-            padding: EdgeInsets.only(top: 10),
-            child: Text(
-              'No coordinates available for the current filtered listings.',
-            ),
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Text(
+            '${mappable.length} of ${widget.rows.length} posts mapped · Tap a group to zoom or a pin for details.',
           ),
-        if (sel != null) ...[
+        ),
+        if (widget.example != null) ...[
+          const SizedBox(height: 12),
+          widget.example!,
+        ] else if (sel != null) ...[
           const SizedBox(height: 12),
           Card(
             margin: EdgeInsets.zero,
@@ -824,8 +878,8 @@ class _MarketplaceMapViewState extends State<_MarketplaceMapView> {
                     InkWell(
                       onTap: () => widget.showFullImage(
                         selFull,
-                        title:
-                            (sel['listingTitle'] ?? sel['material']).toString(),
+                        title: (sel['listingTitle'] ?? sel['material'])
+                            .toString(),
                         isDemo: !(sel['image'] as String).startsWith('db:'),
                       ),
                       child: ClipRRect(
@@ -976,7 +1030,9 @@ class _RouteMapDialogState extends State<_RouteMapDialog> {
       });
       if (!mounted) return;
       final pts = ((res['points'] as List?) ?? [])
-          .map((c) => LatLng((c[0] as num).toDouble(), (c[1] as num).toDouble()))
+          .map(
+            (c) => LatLng((c[0] as num).toDouble(), (c[1] as num).toDouble()),
+          )
           .toList();
       setState(() {
         _stops = ((res['stops'] as List?) ?? widget.initialStops).cast<J>();
@@ -1019,7 +1075,10 @@ class _RouteMapDialogState extends State<_RouteMapDialog> {
               ),
             const SizedBox(height: 10),
             SizedBox(
-              height: 260,
+              height: (MediaQuery.sizeOf(context).height * .4).clamp(
+                180.0,
+                360.0,
+              ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(10),
                 child: Stack(

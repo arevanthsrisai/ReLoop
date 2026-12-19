@@ -4,7 +4,7 @@ extension _DemoGuide on _ExchangeState {
   static const _individualSteps = [
     (
       '1. List or scan materials with AI',
-      'Upload a photo when creating a supply listing. Groq Vision automatically identifies the material, category, estimated quantity and condition — you just confirm the real numbers before publishing.',
+      'Upload a photo when creating a supply listing. Groq Vision suggests a material and condition. Check the suggestions and enter the actual quantity before publishing.',
     ),
     (
       '2. Compare prices & match buyers',
@@ -48,7 +48,24 @@ extension _DemoGuide on _ExchangeState {
 
   bool get showDemoGuide => simulation || judging;
 
+  String pageHelp(String heading) => switch (heading) {
+    'Supply' => 'List material to sell, donate or request pickup. A clear photo can fill in the details. Check the weight and price, then use My posts to find buyers.',
+    'Demand' => 'Each request shows what a buyer needs. Compare the unit and price before proposing a sale. Use Map view to check the pickup area, or Request material to post your own need.',
+    'Opportunities' => 'Compare estimated earnings with distance. Inspect a cluster and check each stop before requesting consent. Transportation pays a fee; aggregation means buying the stock first.',
+    'Trips' =>
+      isCollector
+          ? 'Offer transport with your available capacity. Review proposals here, open directions and confirm each pickup. The buyer confirms delivery.'
+          : 'Compare where vehicles start and finish, then check the spare capacity and detour. A route is an offer of transport, not a confirmed booking.',
+    'Orders' => 'Open an order to check its stops. The carrier confirms pickup, the buyer confirms delivery, then records what was recovered. A delivery alone does not count as recovery.',
+    'Impact' =>
+      isCollector
+          ? 'Compare completed trips with estimated earnings in Opportunities. Transport fees and resale proceeds represent different ways of earning.'
+          : 'Compare delivered weight with confirmed recovery. Open the material passport on an order to trace its journey. Demo totals are illustrative.',
+    _ => 'Use the controls below to explore this demo without changing the live market.',
+  };
+
   void restartDemoGuide() {
+    shell.currentState?.select(0);
     updateState(() {
       _demoGuideDismissed = false;
       _demoGuideStep = 0;
@@ -73,11 +90,14 @@ extension _DemoGuide on _ExchangeState {
           showDialog<void>(
             context: context,
             builder: (ctx) => AlertDialog(
+              scrollable: true,
               title: Row(
                 children: [
                   const Icon(Icons.lightbulb_outline, color: forest, size: 20),
                   const SizedBox(width: 8),
-                  Expanded(child: Text(title, style: const TextStyle(fontSize: 17))),
+                  Expanded(
+                    child: Text(title, style: const TextStyle(fontSize: 17)),
+                  ),
                 ],
               ),
               content: Text(explanation),
@@ -127,7 +147,8 @@ extension _DemoGuide on _ExchangeState {
                   ),
                 ),
                 TextButton(
-                  onPressed: () => updateState(() => _demoGuideDismissed = true),
+                  onPressed: () =>
+                      updateState(() => _demoGuideDismissed = true),
                   child: const Text('Skip'),
                 ),
               ],
@@ -144,18 +165,21 @@ extension _DemoGuide on _ExchangeState {
               children: [
                 if (idx > 0)
                   TextButton(
-                    onPressed: () => updateState(() => _demoGuideStep = idx - 1),
+                    onPressed: () =>
+                        updateState(() => _demoGuideStep = idx - 1),
                     child: const Text('Back'),
                   ),
                 const Spacer(),
                 if (idx < steps.length - 1)
                   FilledButton.tonal(
-                    onPressed: () => updateState(() => _demoGuideStep = idx + 1),
+                    onPressed: () =>
+                        updateState(() => _demoGuideStep = idx + 1),
                     child: const Text('Next tip'),
                   )
                 else
                   FilledButton(
-                    onPressed: () => updateState(() => _demoGuideDismissed = true),
+                    onPressed: () =>
+                        updateState(() => _demoGuideDismissed = true),
                     child: const Text('Finish guide'),
                   ),
               ],

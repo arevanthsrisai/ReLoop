@@ -2,18 +2,30 @@ part of 'main.dart';
 
 extension _Collector on _ExchangeState {
   Future<void> loadCollectorOpportunities() async {
-    if (!isCollector || loadingOpportunities) return;
-    updateState(() => loadingOpportunities = true);
+    if (!mounted || state.isEmpty || !isCollector || loadingOpportunities) {
+      return;
+    }
+    final session = token;
+    final epoch = searchEpoch;
+    updateState(() {
+      loadingOpportunities = true;
+      collectorError = false;
+    });
     try {
       final res = await send('collectorOpportunities', {});
       if (mounted) {
         updateState(() {
-          collectorData = res;
+          if (session == token && epoch == searchEpoch) collectorData = res;
           loadingOpportunities = false;
         });
       }
     } catch (_) {
-      if (mounted) updateState(() => loadingOpportunities = false);
+      if (mounted) {
+        updateState(() {
+          loadingOpportunities = false;
+          collectorError = session == token && epoch == searchEpoch;
+        });
+      }
     }
   }
 
@@ -48,7 +60,9 @@ extension _Collector on _ExchangeState {
             supplierPay += q * (s['unitPrice'] as int);
           }
           final reqKg = opp['requiredKg'] as int;
-          final pct = reqKg == 0 ? 0 : (100 * combinedKg / reqKg).round().clamp(0, 100);
+          final pct = reqKg == 0
+              ? 0
+              : (100 * combinedKg / reqKg).round().clamp(0, 100);
           final indPay = combinedKg * (opp['offeredPrice'] as int);
           final estExp = int.tryParse(expText.trim());
           final transFee = int.tryParse(feeText.trim());
@@ -85,7 +99,10 @@ extension _Collector on _ExchangeState {
                     const SizedBox(height: 12),
                     const Text(
                       'Operating model',
-                      style: TextStyle(fontWeight: FontWeight.bold, color: forest),
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: forest,
+                      ),
                     ),
                     const SizedBox(height: 6),
                     Wrap(
@@ -94,19 +111,24 @@ extension _Collector on _ExchangeState {
                         ChoiceChip(
                           label: const Text('Aggregation (Buy & sell)'),
                           selected: model == 'aggregation',
-                          onSelected: (_) => refresh(() => model = 'aggregation'),
+                          onSelected: (_) =>
+                              refresh(() => model = 'aggregation'),
                         ),
                         ChoiceChip(
                           label: const Text('Transportation (Fee only)'),
                           selected: model == 'transportation',
-                          onSelected: (_) => refresh(() => model = 'transportation'),
+                          onSelected: (_) =>
+                              refresh(() => model = 'transportation'),
                         ),
                       ],
                     ),
                     const SizedBox(height: 12),
                     const Text(
                       'Adjust supplier cluster & pickup order',
-                      style: TextStyle(fontWeight: FontWeight.bold, color: forest),
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: forest,
+                      ),
                     ),
                     for (var idx = 0; idx < suppliers.length; idx++)
                       Builder(
@@ -116,8 +138,7 @@ extension _Collector on _ExchangeState {
                             contentPadding: EdgeInsets.zero,
                             value: selected[s['supplyId'] as int] ?? false,
                             onChanged: (v) => refresh(
-                              () =>
-                                  selected[s['supplyId'] as int] = v ?? false,
+                              () => selected[s['supplyId'] as int] = v ?? false,
                             ),
                             title: Text(
                               'Stop ${idx + 1}: ${s['name']} · ${s['location']}',
@@ -134,7 +155,9 @@ extension _Collector on _ExchangeState {
                                       if (idx > 0)
                                         TextButton(
                                           onPressed: () => refresh(() {
-                                            final item = suppliers.removeAt(idx);
+                                            final item = suppliers.removeAt(
+                                              idx,
+                                            );
                                             suppliers.insert(idx - 1, item);
                                           }),
                                           child: const Text('Move up'),
@@ -142,7 +165,9 @@ extension _Collector on _ExchangeState {
                                       if (idx < suppliers.length - 1)
                                         TextButton(
                                           onPressed: () => refresh(() {
-                                            final item = suppliers.removeAt(idx);
+                                            final item = suppliers.removeAt(
+                                              idx,
+                                            );
                                             suppliers.insert(idx + 1, item);
                                           }),
                                           child: const Text('Move down'),
@@ -160,9 +185,8 @@ extension _Collector on _ExchangeState {
                                         labelText: 'Collect quantity (kg)',
                                       ),
                                       onChanged: (val) => refresh(
-                                        () =>
-                                            qtyValues[s['supplyId'] as int] =
-                                                val.trim(),
+                                        () => qtyValues[s['supplyId'] as int] =
+                                            val.trim(),
                                       ),
                                       validator: (val) {
                                         if (selected[s['supplyId'] as int] !=
@@ -215,7 +239,9 @@ extension _Collector on _ExchangeState {
                       validator: (val) {
                         if ((val ?? '').trim().isEmpty) return null;
                         final n = int.tryParse(val!.trim());
-                        if (n == null || n < 0) return 'Enter 0 or positive amount';
+                        if (n == null || n < 0) {
+                          return 'Enter 0 or positive amount';
+                        }
                         return null;
                       },
                     ),
@@ -230,7 +256,9 @@ extension _Collector on _ExchangeState {
                           children: [
                             Text(
                               'Combined: $combinedKg kg ($pct% of $reqKg kg demand)',
-                              style: const TextStyle(fontWeight: FontWeight.bold),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                             if (model == 'aggregation') ...[
                               Text('Supplier payments: ₹$supplierPay'),
@@ -306,14 +334,18 @@ extension _Collector on _ExchangeState {
   }
 
   Widget collectorOpportunitiesPage() {
-    if (collectorData == null && !loadingOpportunities) {
+    if (collectorData == null && !collectorError && !loadingOpportunities) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         loadCollectorOpportunities();
       });
     }
     final opps = ((collectorData?['opportunities'] as List?) ?? []).cast<J>();
-    final requests =
-        ((collectorData?['collectionRequests'] as List?) ?? []).cast<J>();
+    final requests = ((collectorData?['collectionRequests'] as List?) ?? [])
+        .cast<J>()
+        .where(
+          (r) => filter == 'All' || _categoryOfSafe(r['material']) == filter,
+        )
+        .toList();
     final filtered = opps.where((o) {
       if (filter != 'All' && _categoryOfSafe(o['material']) != filter) {
         return false;
@@ -355,7 +387,9 @@ extension _Collector on _ExchangeState {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             SizedBox(
-              width: 210,
+              width: MediaQuery.sizeOf(context).width < 520
+                  ? double.infinity
+                  : 210,
               child: dropdown(
                 ['All', ...kinds],
                 filter,
@@ -364,7 +398,9 @@ extension _Collector on _ExchangeState {
               ),
             ),
             SizedBox(
-              width: 210,
+              width: MediaQuery.sizeOf(context).width < 520
+                  ? double.infinity
+                  : 210,
               child: dropdown(
                 const [
                   'Profitability',
@@ -380,7 +416,9 @@ extension _Collector on _ExchangeState {
             Padding(
               padding: const EdgeInsets.only(bottom: 14),
               child: OutlinedButton.icon(
-                onPressed: loadCollectorOpportunities,
+                onPressed: loadingOpportunities
+                    ? null
+                    : loadCollectorOpportunities,
                 icon: const Icon(Icons.refresh),
                 label: const Text('Refresh opportunities'),
               ),
@@ -394,7 +432,43 @@ extension _Collector on _ExchangeState {
             ),
           ],
         ),
-        if (filtered.isEmpty && !loadingOpportunities)
+        if (collectorError)
+          tile(
+            'Could not refresh opportunities',
+            collectorData == null ? 'Check your connection, then retry.' : 'Showing the last available results. Refresh before choosing a route.',
+            icon: Icons.cloud_off_outlined,
+            button: TextButton(
+              onPressed: loadCollectorOpportunities,
+              child: const Text('Retry'),
+            ),
+          ),
+        if (collectorData != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Wrap(
+              spacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '${filtered.length} clusters · ${requests.length} pickup requests',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                if (filter != 'All' || collectorSort != 'Profitability')
+                  TextButton(
+                    onPressed: () => updateState(() {
+                      filter = 'All';
+                      collectorSort = 'Profitability';
+                    }),
+                    child: const Text('Reset filters'),
+                  ),
+              ],
+            ),
+          ),
+        if (filtered.isEmpty &&
+            !loadingOpportunities &&
+            !collectorError &&
+            collectorData != null &&
+            requests.isEmpty)
           tile(
             'No aggregation opportunities right now',
             'Add a transport route under Trips or check back as new supplies and demands are posted.',
@@ -446,9 +520,17 @@ extension _Collector on _ExchangeState {
                   for (final s in (opp['suppliers'] as List).cast<J>()) ...[
                     Builder(
                       builder: (ctx) {
-                        final sThumb = lotImageUrl(s['image'] as String?, thumb: true);
-                        final sFull = lotImageUrl(s['image'] as String?, thumb: false);
-                        final sDemo = s['image'] is String && !(s['image'] as String).startsWith('db:');
+                        final sThumb = lotImageUrl(
+                          s['image'] as String?,
+                          thumb: true,
+                        );
+                        final sFull = lotImageUrl(
+                          s['image'] as String?,
+                          thumb: false,
+                        );
+                        final sDemo =
+                            s['image'] is String &&
+                            !(s['image'] as String).startsWith('db:');
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 4),
                           child: Row(
@@ -468,10 +550,8 @@ extension _Collector on _ExchangeState {
                                       width: 28,
                                       height: 28,
                                       fit: BoxFit.cover,
-                                      errorBuilder: (_, _, _) => const Icon(
-                                        Icons.recycling,
-                                        size: 20,
-                                      ),
+                                      errorBuilder: (_, _, _) =>
+                                          const Icon(Icons.recycling, size: 20),
                                     ),
                                   ),
                                 ),
@@ -534,7 +614,8 @@ extension _Collector on _ExchangeState {
                       OutlinedButton.icon(
                         onPressed: () {
                           final stops = <J>[
-                            for (final s in (opp['suppliers'] as List).cast<J>())
+                            for (final s
+                                in (opp['suppliers'] as List).cast<J>())
                               if (s['geo'] is J && s['geo']['lat'] is num)
                                 {
                                   'lat': s['geo']['lat'],
@@ -594,12 +675,52 @@ extension _Collector on _ExchangeState {
   String _categoryOfSafe(dynamic m) => categoryOf(m);
 
   List<Widget> collectorAgreementCards() => [
-    for(final a in (state['collectorAgreements'] as List? ?? []).reversed)
-      Card(child:ExpansionTile(title:Text('Collection proposal #${a['id']} · ${a['status']}'),subtitle:Text('${a['terms']['kg']} kg ${a['terms']['material']} → ${a['terms']['location']}'),children:[
-        ListTile(title:Text('${a['terms']['collectorModel']} · ${a['terms']['trip']}'),subtitle:Text('Buyer payment ₹${a['terms']['industryPayment']} · Supplier payments ₹${a['terms']['supplierPayments']} · Transport ₹${a['terms']['cost']}')),
-        for(final part in a['terms']['parts']) ListTile(title:Text('${part['name']} · ${part['location']}'),subtitle:Text('${part['kg']} kg at ₹${part['price']}/kg')),
-        if(a['status']=='Awaiting consent') Wrap(children:[for(final choice in [if(a['owner']==user['id']) 'cancel',if((a['parties'] as List).contains(user['id'])) ...[if(!(a['approvals'] as List).contains(user['id']))'approve','reject']]) TextButton(onPressed:busy?null:()=>update('collectorDecision',{'id':a['id'],'decision':choice}),child:Text(choice))]),
-      ])),
+    for (final a in (state['collectorAgreements'] as List? ?? []).reversed)
+      Card(
+        child: ExpansionTile(
+          title: Text('Collection proposal #${a['id']} · ${a['status']}'),
+          subtitle: Text(
+            '${a['terms']['kg']} kg ${a['terms']['material']} → ${a['terms']['location']}',
+          ),
+          children: [
+            ListTile(
+              title: Text(
+                '${a['terms']['collectorModel']} · ${a['terms']['trip']}',
+              ),
+              subtitle: Text(
+                'Buyer payment ₹${a['terms']['industryPayment']} · Supplier payments ₹${a['terms']['supplierPayments']} · Transport ₹${a['terms']['cost']}',
+              ),
+            ),
+            for (final part in a['terms']['parts'])
+              ListTile(
+                title: Text('${part['name']} · ${part['location']}'),
+                subtitle: Text('${part['kg']} kg at ₹${part['price']}/kg'),
+              ),
+            if (a['status'] == 'Awaiting consent')
+              Wrap(
+                children: [
+                  for (final choice in [
+                    if (a['owner'] == user['id']) 'cancel',
+                    if ((a['parties'] as List).contains(user['id'])) ...[
+                      if (!(a['approvals'] as List).contains(user['id']))
+                        'approve',
+                      'reject',
+                    ],
+                  ])
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => update('collectorDecision', {
+                              'id': a['id'],
+                              'decision': choice,
+                            }),
+                      child: Text(choice),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
   ];
 
   Widget collectorTripsPage() {
@@ -625,7 +746,7 @@ extension _Collector on _ExchangeState {
             ),
           ),
           const SizedBox(height: 8),
-          ...paged<J>('CollectorOrders', orders.reversed.toList(), orderCard),
+          ...orderList('CollectorOrders', orders),
         ],
         if (myTrips.isNotEmpty) ...[
           const SizedBox(height: 12),
@@ -698,7 +819,11 @@ extension _Collector on _ExchangeState {
             if (byMat.isNotEmpty)
               chart('Transported materials', byMat, share: true),
             if (partners.isNotEmpty)
-              chart('Deliveries by industry partner', partners, unit: ' orders'),
+              chart(
+                'Deliveries by industry partner',
+                partners,
+                unit: ' orders',
+              ),
           ]),
       ],
     );
