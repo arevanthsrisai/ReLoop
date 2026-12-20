@@ -11,12 +11,14 @@ import 'package:http/http.dart' as http;
 part 'vision.dart';
 part 'store.dart';
 part 'recurring.dart';
+part 'fleet.dart';
 part 'hubs.dart';
 part 'operations.dart';
 part 'handover.dart';
 part 'recovery.dart';
 part 'hyderabad.dart';
 part 'geo.dart';
+part 'freight.dart';
 
 typedef J = Map<String, dynamic>;
 final _loopback = Platform.environment['PGHOST'] == '127.0.0.1';
@@ -38,20 +40,20 @@ final pool = Pool.withEndpoints(
   ),
 );
 const scanCategories = [
-    'Floral Waste',
-    'Agricultural Waste',
-    'Waste Oils',
-    'Plastics',
-    'Paper & Cardboard',
-    'E-Waste',
-    'Metals',
-    'Wood Waste',
-    'Construction Waste',
-    'Need Repairs',
-    'Industrial Byproducts',
-    'Miscellaneous',
-    'Textiles',
-    'Glass',
+  'Floral Waste',
+  'Agricultural Waste',
+  'Waste Oils',
+  'Plastics',
+  'Paper & Cardboard',
+  'E-Waste',
+  'Metals',
+  'Wood Waste',
+  'Construction Waste',
+  'Need Repairs',
+  'Industrial Byproducts',
+  'Miscellaneous',
+  'Textiles',
+  'Glass',
 ];
 const materials = [
   ...scanCategories,
@@ -96,7 +98,8 @@ int _lotPrice(J p, String intent) => switch (intent) {
   _ => amount(p, 'price'),
 };
 
-String _unit(J row) => _choice(row, 'unit', const ['kg','pieces','litres'], 'kg');
+String _unit(J row) =>
+    _choice(row, 'unit', const ['kg', 'pieces', 'litres'], 'kg');
 
 String material(J p) {
   final m = text(p, 'material');
@@ -115,8 +118,14 @@ J initial() => {
 J profile(J u) => {
   for (final k in [
     'name',
-    'role',
     'id',
+    'preferredTransport',
+    'volume',
+    'radius',
+    'materials',
+    'pricing',
+    'rate',
+    'available',
     'location',
     'email',
     'phone',
@@ -128,6 +137,7 @@ J profile(J u) => {
     'prefs',
   ])
     if (u[k] != null) k: u[k],
+  'role': _marketRole(u['role']),
   if (u['geo'] != null) 'geo': u['geo'],
 };
 final _authAttempts = <String, List<DateTime>>{};
@@ -189,7 +199,12 @@ Future<String> exchangeMarket(
           'SELECT enabled FROM public.rl_control WHERE id=1',
         )).first.first ==
         true;
-    if (rowsActive) return jsonEncode(await _marketRows(action, p));
+    if (rowsActive) {
+      final output = await _marketRows(action, p);
+      final J? job = output.remove('_newJob');
+      if (job != null) await _roadDistance(job, orsKey);
+      return jsonEncode(output);
+    }
     if (action == 'match' ||
         action == 'matchBuyers' ||
         action == 'priceGuide' ||
@@ -270,19 +285,7 @@ J apply(J s, String action, J p) {
       if (p['password'] != pw)
         reject('Avoid spaces at either end of the password');
       if (u != null) reject('Email already registered');
-      if (![
-        'Household',
-        'Industry',
-        'Transporter',
-        'Collector',
-        'Recycler',
-        'Commercial',
-        'Repairer',
-        'Manufacturer',
-        'Aggregator',
-        'Municipal',
-      ].contains(p['role']))
-        reject('Choose a role');
+      final role = _marketRole(p['role']);
       final regGeo = parseGeo(p['geo']);
       u = {
         'id': next(),
@@ -290,7 +293,10 @@ J apply(J s, String action, J p) {
         'location': text(p, 'location'),
         if (regGeo != null) 'geo': regGeo,
         'email': email,
-        'role': p['role'],
+        'role': role,
+        if (role == 'Transporter') ..._fleetProfile(p),
+        if (role == 'Industry' && p['preferredTransport'] != null)
+          'preferredTransport': _arrangement(p, 'preferredTransport'),
         'password': BCrypt.hashpw(pw, BCrypt.gensalt(logRounds: 10)),
       };
       users.add(u);
@@ -315,6 +321,10 @@ J apply(J s, String action, J p) {
   if (user == null || user['expires'] < DateTime.now().millisecondsSinceEpoch)
     reject('Sign in again');
   final uid = user['id'];
+  final accountRole = _marketRole(user['role']);
+  if (accountRole == 'Transporter' && !_carrierActions.contains(action)) {
+    reject('Transporter accounts can only manage freight');
+  }
   final locked = user['judgingOnly'] == true;
   final host = s['judging26']?['host'] == uid;
   final city = !locked && p['cityDemo'] == true;
@@ -325,21 +335,8 @@ J apply(J s, String action, J p) {
   if (!demo && action == 'seed' && !judging) reject('Use private practice');
   final scope = _scopeFor(user, p, s);
   if (city && action == 'snapshot') seedHyderabad(s, uid, scope);
-  final canBuy = [
-    'Household',
-    'Commercial',
-    'Industry',
-    'Recycler',
-    'Manufacturer',
-    'Aggregator',
-    'Repairer',
-  ].contains(user['role']);
-  final canDrive = [
-    'Transporter',
-    'Collector',
-    'Aggregator',
-    'Municipal',
-  ].contains(user['role']);
+  final canBuy = accountRole != 'Transporter';
+  final canDrive = accountRole == 'Collector';
   void require(String role) {
     if (!demo && !(role == 'Industry' ? canBuy : canDrive))
       reject('Requires $role account');
@@ -376,14 +373,16 @@ J apply(J s, String action, J p) {
         'region': 'HYD',
       ...data,
       if (k == 'supplies' || k == 'demands' || k == 'trips')
-        'sellerRole': user['role'],
+        'sellerRole': accountRole,
+      if (k == 'demands') 'buyerRole': accountRole,
     };
     s[k].add(v);
     return v;
   }
 
   final now = DateTime.now().toUtc();
-  if (action.startsWith('recurring')) return _recurring(action, p, user, rows, add);
+  if (action.startsWith('recurring'))
+    return _recurring(action, p, user, rows, add);
   J getRow(String kind, dynamic id) =>
       rows(kind).where((x) => x['id'] == id && id is int).firstOrNull ??
       reject('Record unavailable');
@@ -469,8 +468,8 @@ J apply(J s, String action, J p) {
     });
   }
   if (action == 'createHub') {
-    if (!demo && !['Aggregator', 'Municipal'].contains(user['role']))
-      reject('An aggregator or municipal account is required');
+    if (!demo && accountRole != 'Collector')
+      reject('A collector account is required');
     final target = amount(p, 'target'), capacity = amount(p, 'capacity');
     if (target > capacity) reject('Target exceeds storage capacity');
     add('hubs', {
@@ -493,7 +492,8 @@ J apply(J s, String action, J p) {
       if (hub['guided'] == true && (x['kg'] != 5 || x['price'] > 32))
         reject('Use a 5 kg PET lot at ₹32/kg or less');
       if (x['hubId'] != null ||
-          _unit(x)!='kg' || x['material'] != hub['material'] ||
+          _unit(x) != 'kg' ||
+          x['material'] != hub['material'] ||
           x['region'] != hub['region'] ||
           hub['kg'] + hub['reserved'] + x['kg'] > hub['capacity'] ||
           !DateTime.parse(hub['scheduledAt']).isAfter(now))
@@ -506,19 +506,25 @@ J apply(J s, String action, J p) {
     invalidate(x['id']);
   }
   for (final o in rows('offers')) {
-    if (active(o) &&
+    if ((active(o) ||
+            o['status'] == 'Transport pending' ||
+            o['freight'] == true && o['status'] == 'Open') &&
         o['expiresAt'] != null &&
         !DateTime.parse(o['expiresAt']).isAfter(now))
       o['status'] = 'Expired';
   }
+  if (_freightActions.contains(action))
+    _freight(action, p, user, users, getRow, add, invalidate, now);
   J? receipt;
   if (_transferActions.contains(action)) {
     final order = getRow('orders', p['orderId']);
-    final result = transfer(order,action,p,uid,now,demo);
-    if (action != 'confirmTransfer' || result.containsKey('error')) return result;
+    final result = transfer(order, action, p, uid, now, demo);
+    if (action != 'confirmTransfer' || result.containsKey('error'))
+      return result;
     receipt = result;
   }
-  final custody = receipt != null || operate(s, action, p, scope, uid, demo, now);
+  final custody =
+      receipt != null || operate(s, action, p, scope, uid, demo, now);
   // A carrier claim, like an agreed offer, has no demand or trip to restore.
   void reservePickup(J x, {J? offer}) {
     final buyer = offer == null ? uid : (offer['buyerId'] ?? offer['owner']);
@@ -553,10 +559,13 @@ J apply(J s, String action, J p) {
       'acceptedAt': now.toIso8601String(),
       'plannedMethod': _route(x),
       'deliveryMethod': deliveryMethod,
+      'payer': trip == null ? 'none' : 'buyer',
       'trip': trip != null ? 'Collector · ${trip['name']}' : deliveryMethod,
-      'tripId': trip != null ? trip['id'] : (deliveryMethod == 'Seller delivery' ? -2 : -1),
+      'tripId': trip != null
+          ? trip['id']
+          : (deliveryMethod == 'Seller delivery' ? -2 : -1),
       'material': x['material'],
-      'unit':_unit(x),
+      'unit': _unit(x),
       'kg': kg,
       'cost': offer == null
           ? 0
@@ -622,10 +631,13 @@ J apply(J s, String action, J p) {
       'acceptedAt': now.toIso8601String(),
       'plannedMethod': x != null ? _route(x) : 'Recycle',
       'deliveryMethod': deliveryMethod,
+      'payer': trip == null ? 'none' : 'buyer',
       'trip': trip != null ? 'Collector · ${trip['name']}' : deliveryMethod,
-      'tripId': trip != null ? trip['id'] : (deliveryMethod == 'Seller delivery' ? -2 : -1),
+      'tripId': trip != null
+          ? trip['id']
+          : (deliveryMethod == 'Seller delivery' ? -2 : -1),
       'material': o['material'] ?? d['material'],
-      'unit':_unit(d),
+      'unit': _unit(d),
       'kg': kg,
       'cost': trip != null ? trip['cost'] : (o['cost'] ?? 0),
       'solo': 180,
@@ -653,7 +665,8 @@ J apply(J s, String action, J p) {
   if (action == 'claimPickup') {
     if (!city && !canDrive) reject('Requires a carrier account');
     final x = getRow('supplies', p['id']);
-    if (_unit(x)!='kg' || (!city && x['owner'] == uid) ||
+    if (_unit(x) != 'kg' ||
+        (!city && x['owner'] == uid) ||
         x['intent'] != 'Collect' ||
         x['price'] != 0 ||
         x['kg'] <= 0 ||
@@ -668,7 +681,8 @@ J apply(J s, String action, J p) {
     require('Industry');
     final x = getRow('supplies', p['supplyId']);
     final kg = amount(p, 'kg');
-    if(p['deliveryMethod']=='Collector' && _unit(x)!='kg') reject('Vehicle capacity is measured in kg');
+    if (p['deliveryMethod'] == 'Collector' && _unit(x) != 'kg')
+      reject('Vehicle capacity is measured in kg');
     if (x['hubId'] != null) reject('This lot is in a collection batch');
     if ((!city && x['owner'] == uid) || kg > x['kg'])
       reject('Choose available material from another supplier');
@@ -679,13 +693,10 @@ J apply(J s, String action, J p) {
           active(o),
     ))
       reject('Already bidding on this lot');
-    final deliveryMethod = _choice(
-      p,
-      'deliveryMethod',
-      const ['Buyer pickup', 'Seller delivery', 'Collector'],
-      'Buyer pickup',
-    );
-    final tripId = deliveryMethod=='Collector' && p['tripId'] is int ? p['tripId'] as int : -1;
+    final deliveryMethod = _choice(p, 'deliveryMethod', _modes, 'Buyer pickup');
+    final tripId = deliveryMethod == 'Collector' && p['tripId'] is int
+        ? p['tripId'] as int
+        : -1;
     if (deliveryMethod == 'Collector' && tripId <= 0)
       reject('Select an available collector route');
     if (deliveryMethod == 'Collector') {
@@ -694,7 +705,7 @@ J apply(J s, String action, J p) {
     }
     add('offers', {
       'direction': 'buy',
-      'unit':_unit(x),
+      'unit': _unit(x),
       'buyerId': uid,
       'sellerId': x['owner'],
       'seller': x['owner'],
@@ -708,7 +719,8 @@ J apply(J s, String action, J p) {
       'price': _lotPrice(p, x['intent'] ?? 'Sell'),
       'deliveryMethod': deliveryMethod,
       if (tripId > 0) 'tripId': tripId,
-      'cost': _cost(p, 'cost', deliveryMethod == 'Buyer pickup' ? 0 : null),
+      ..._terms(p, deliveryMethod, null),
+      if (user['geo'] != null) 'geo': user['geo'],
       'status': 'Pending',
       'expiresAt': now.add(const Duration(days: 3)).toIso8601String(),
     });
@@ -716,13 +728,18 @@ J apply(J s, String action, J p) {
   if (action == 'proposeSale') {
     final d = getRow('demands', p['demandId']);
     final kg = amount(p, 'kg');
-    if(p['deliveryMethod']=='Collector' && _unit(d)!='kg') reject('Vehicle capacity is measured in kg');
+    if (p['deliveryMethod'] == 'Collector' && _unit(d) != 'kg')
+      reject('Vehicle capacity is measured in kg');
     if ((!city && d['owner'] == uid) || kg > d['kg'])
       reject('Choose an active demand within required quantity');
     J? x;
     if (p['supplyId'] != null) {
       x = getRow('supplies', p['supplyId']);
-      if (_unit(x)!=_unit(d) || _categoryOf(x['material'])!=_categoryOf(d['material']) || x['owner'] != uid || x['kg'] < kg || x['hubId'] != null)
+      if (_unit(x) != _unit(d) ||
+          _categoryOf(x['material']) != _categoryOf(d['material']) ||
+          x['owner'] != uid ||
+          x['kg'] < kg ||
+          x['hubId'] != null)
         reject('Select an available supply lot you own');
     }
     if (rows('offers').any(
@@ -733,13 +750,10 @@ J apply(J s, String action, J p) {
           active(o),
     ))
       reject('Already sent a proposal for this demand');
-    final deliveryMethod = _choice(
-      p,
-      'deliveryMethod',
-      const ['Buyer pickup', 'Seller delivery', 'Collector'],
-      'Buyer pickup',
-    );
-    final tripId = deliveryMethod=='Collector' && p['tripId'] is int ? p['tripId'] as int : -1;
+    final deliveryMethod = _choice(p, 'deliveryMethod', _modes, 'Buyer pickup');
+    final tripId = deliveryMethod == 'Collector' && p['tripId'] is int
+        ? p['tripId'] as int
+        : -1;
     if (deliveryMethod == 'Collector' && tripId <= 0)
       reject('Select an available collector route');
     if (deliveryMethod == 'Collector') {
@@ -748,7 +762,7 @@ J apply(J s, String action, J p) {
     }
     add('offers', {
       'direction': 'sell',
-      'unit':_unit(d),
+      'unit': _unit(d),
       'buyerId': d['owner'],
       'sellerId': uid,
       'seller': uid,
@@ -763,7 +777,8 @@ J apply(J s, String action, J p) {
       'price': _cost(p, 'price', d['price']),
       'deliveryMethod': deliveryMethod,
       if (tripId > 0) 'tripId': tripId,
-      'cost': _cost(p, 'cost', 0),
+      ..._terms(p, deliveryMethod, d),
+      if (user['geo'] != null) 'geo': user['geo'],
       'status': 'Pending',
       'expiresAt': now.add(const Duration(days: 3)).toIso8601String(),
     });
@@ -775,8 +790,12 @@ J apply(J s, String action, J p) {
     final sellerId = o['sellerId'] ?? o['seller'];
     final awaiting =
         o['awaitingParty'] ?? (o['status'] == 'Countered' ? buyerId : sellerId);
-    final J? x = o['supplyId'] != null ? getRow('supplies', o['supplyId']) : null;
-    final J? d = o['demandId'] != null ? getRow('demands', o['demandId']) : null;
+    final J? x = o['supplyId'] != null
+        ? getRow('supplies', o['supplyId'])
+        : null;
+    final J? d = o['demandId'] != null
+        ? getRow('demands', o['demandId'])
+        : null;
     if (!active(o) ||
         uid != awaiting ||
         (x != null && (x['owner'] != sellerId || x['kg'] < o['kg'])) ||
@@ -791,16 +810,18 @@ J apply(J s, String action, J p) {
       o['price'] = price;
       o['kg'] = newKg;
       if (p['deliveryMethod'] != null) {
-        if(p['deliveryMethod']=='Collector' && (_unit(o)!='kg' || (o['tripId']??-1)<=0)) reject('Select a compatible vehicle first');
-        if(p['deliveryMethod']!='Collector') o.remove('tripId');
+        if (p['deliveryMethod'] == 'Collector' &&
+            (_unit(o) != 'kg' || (o['tripId'] ?? -1) <= 0))
+          reject('Select a compatible vehicle first');
+        if (p['deliveryMethod'] != 'Collector') o.remove('tripId');
         o['deliveryMethod'] = _choice(
           p,
           'deliveryMethod',
-          const ['Buyer pickup', 'Seller delivery', 'Collector'],
+          _modes,
           o['deliveryMethod'] ?? 'Buyer pickup',
         );
       }
-      if (p['cost'] != null) o['cost'] = _cost(p, 'cost', 0);
+      o.addAll(_terms(p, o['deliveryMethod'] ?? 'Buyer pickup', o));
       o['awaitingParty'] = uid == buyerId ? sellerId : buyerId;
       o['status'] = 'Countered';
     } else if (action == 'decideOffer') {
@@ -811,13 +832,43 @@ J apply(J s, String action, J p) {
     } else {
       if (x != null && x['intent'] == 'Donate' && o['price'] != 0)
         reject('Donations must be free');
-      o['status'] = 'Agreed';
-      if (isSell && d != null) {
-        reserveSaleOffer(o, d);
-      } else if (x != null) {
-        reservePickup(x, offer: o);
+      if (o['deliveryMethod'] == 'ReLoop') {
+        if (_unit(o) != 'kg') reject('Use a weighed load');
+        final source = x ?? o;
+        _openFreight(
+          _terms(o, 'ReLoop', null),
+          d ?? o,
+          [
+            {
+              'id': x?['id'] ?? 0,
+              'owner': sellerId,
+              'name': o['sellerName'],
+              ..._stop(source),
+              'kg': o['kg'],
+              'price': o['price'],
+              'listedPrice': x?['price'],
+              'quality': x?['quality'] ?? 'Mixed',
+              'intent': x?['intent'] ?? 'Sell',
+            },
+          ],
+          add,
+          rows('offers'),
+          now,
+          offer: o,
+        );
       } else {
-        reject('Offer unavailable');
+        o['status'] = 'Agreed';
+        if (o['deliveryMethod'] != 'Collector') {
+          o['cost'] = 0;
+          o.remove('tripId');
+        }
+        if (isSell && d != null) {
+          reserveSaleOffer(o, d);
+        } else if (x != null) {
+          reservePickup(x, offer: o);
+        } else {
+          reject('Offer unavailable');
+        }
       }
     }
   }
@@ -900,6 +951,17 @@ J apply(J s, String action, J p) {
     final name = text(p, 'name'), location = text(p, 'location');
     if (locked) reject('Shared demo profiles cannot be edited');
     final profGeo = parseGeo(p['geo']);
+    if (accountRole == 'Transporter') {
+      user.addAll(_fleetProfile({...user, ...p}));
+      if (profGeo == null && location != user['location']) user.remove('geo');
+    }
+    if (accountRole == 'Industry' && p.containsKey('preferredTransport')) {
+      if (p['preferredTransport'] == null || p['preferredTransport'] == '') {
+        user.remove('preferredTransport');
+      } else {
+        user['preferredTransport'] = _arrangement(p, 'preferredTransport');
+      }
+    }
     user.addAll({
       'name': name,
       'location': location,
@@ -1041,8 +1103,7 @@ J apply(J s, String action, J p) {
     final xCat = _categoryOf(x['material']);
     final xKg = x['kg'] as int;
     final xPrice = x['price'] as int? ?? 0;
-    final sellerRole = (x['sellerRole'] ?? 'Household').toString();
-    final trips = rows('trips').where((t) => (t['capacity'] as int? ?? 0) > 0).toList();
+    final sellerRole = _marketRole(x['sellerRole'] ?? 'Household');
     final priorWithBuyer = <int, int>{};
     for (final J o in rows('orders')) {
       if (o['status'] == 'Delivered' &&
@@ -1055,41 +1116,31 @@ J apply(J s, String action, J p) {
     for (final J d in rows('demands')) {
       final dKg = d['kg'] as int? ?? 0;
       if (dKg <= 0 || (!city && d['owner'] == uid)) continue;
-      if (_unit(x)!=_unit(d) || _categoryOf(d['material']) != xCat) continue;
+      if (_unit(x) != _unit(d) || _categoryOf(d['material']) != xCat) continue;
       if (_grade(x) < _grades.indexOf(d['minQuality'] ?? 'Any')) continue;
       if (d['localOnly'] == true && !_near(x, d)) continue;
       final bookable = min(xKg, dKg);
       if (bookable <= 0) continue;
+      if (d['deadline'] != null && !DateTime.parse(d['deadline']).isAfter(now))
+        continue;
       final dist = haversineKm(coordsOf(x), coordsOf(d));
-      final fittingTrips = trips
-          .where(
-            (t) =>
-                _unit(x)=='kg' && (t['capacity'] as int) >= bookable &&
-                (t['region'] == null ||
-                    d['region'] == null ||
-                    t['region'] == d['region']),
-          )
-          .toList()
-        ..sort((a, b) => (a['cost'] as int).compareTo(b['cost'] as int));
-      final bestTrip = fittingTrips.firstOrNull;
-      final int? transportCost = x['deliveryCost'] is int
-          ? x['deliveryCost'] as int
-          : (bestTrip != null ? bestTrip['cost'] as int : null);
-      final String transportMode = x['deliveryCost'] is int
-          ? 'Seller delivery'
-          : (bestTrip != null
-              ? 'Collector · ${bestTrip['name']}'
-              : 'Unknown transport');
+      final method = d['deliveryMethod'];
+      final int? transportCost = switch (method) {
+        'Buyer pickup' => 0,
+        'Seller delivery' => x['deliveryCost'] as int?,
+        'ReLoop' => d['budget'] as int?,
+        _ => null,
+      };
       final int offeredPrice = d['price'] as int? ?? 0;
-      final int grossValue = bookable * offeredPrice;
-      final int? netEarnings =
-          transportCost != null ? grossValue - transportCost : null;
-      final buyerRole = (d['sellerRole'] ?? 'Industry').toString();
+      final grossValue = bookable * offeredPrice;
+      final buyerRole = _buyerRole(d);
       final priorCount = priorWithBuyer[d['owner']] ?? 0;
       final bulk = _unit(x) == 'kg' && bookable >= 100;
-      final stakeholderFit = buyerRole == 'Industry' || buyerRole == 'Recycler' || buyerRole == 'Manufacturer'
+      final stakeholderFit = buyerRole == 'Industry'
           ? (bulk || sellerRole != 'Household')
-          : (sellerRole == 'Household' && !bulk && (buyerRole == 'Collector' || buyerRole == 'Household'));
+          : (sellerRole == 'Household' &&
+                !bulk &&
+                (buyerRole == 'Collector' || buyerRole == 'Household'));
       final reasons = <String>[
         d['material'] == x['material']
             ? 'Exact material match (${d['material']})'
@@ -1098,19 +1149,23 @@ J apply(J s, String action, J p) {
             ? 'Full lot fit ($bookable of $xKg ${_unit(x)})'
             : 'Partial fit ($bookable of $dKg ${_unit(d)} needed)',
         if (dist != null)
-          dist <= 10 ? 'Nearby (${dist} km)' : '${dist} km away'
+          dist <= 10 ? 'Nearby ($dist km)' : '$dist km away'
         else if (_near(x, d))
           'Same city (${d['location']})',
         if (xPrice > 0 && offeredPrice > xPrice)
           '₹${offeredPrice - xPrice}/${_unit(d)} above your ask'
         else if (xPrice > 0 && offeredPrice == xPrice)
           'Matches your asking price',
-        if (x['deliveryCost'] is int)
-          'Seller delivery (₹${x['deliveryCost']})'
-        else if (bestTrip != null)
-          'Collector route available (${bestTrip['name']} · ₹${bestTrip['cost']})'
-        else
-          'Buyer pickup or transport quote needed',
+        if (method == 'Buyer pickup')
+          'Buyer pickup (no freight fee)'
+        else if (method == 'Seller delivery')
+          x['deliveryCost'] is int
+              ? 'Seller delivery (₹${x['deliveryCost']})'
+              : 'Seller delivery (quote needed)'
+        else if (method == 'ReLoop')
+          d['budget'] is int
+              ? 'ReLoop transport (₹${d['budget']} budget)'
+              : 'ReLoop transport (quotes requested)',
         if (priorCount > 0)
           'Recurring buyer ($priorCount completed ${priorCount == 1 ? 'order' : 'orders'})',
         if (stakeholderFit)
@@ -1119,13 +1174,17 @@ J apply(J s, String action, J p) {
               : 'Preferred industrial buyer fit',
       ];
       matches.add({
+        'score': _marketFit(x, d),
+        if (method != null) 'deliveryMethod': method,
+        if (d['volume'] != null) 'volume': d['volume'],
+        if (d['budget'] != null) 'budget': d['budget'],
         'demandId': d['id'],
         'buyerId': d['owner'],
         'buyerName': d['name'],
         'buyerRole': buyerRole,
         'location': d['location'],
         'material': d['material'],
-        'unit':_unit(d),
+        'unit': _unit(d),
         'requiredKg': dKg,
         'bookableKg': bookable,
         'matchType': bookable == xKg ? 'Full' : 'Partial',
@@ -1135,16 +1194,20 @@ J apply(J s, String action, J p) {
         'distanceType': dist != null ? 'straight_line' : null,
         if (publicGeo(
               d['geo'] as J?,
-              isHousehold: (d['sellerRole'] ?? '') == 'Household',
+              isHousehold: buyerRole == 'Household',
               isOwner: d['owner'] == uid,
             )
             case final J g)
           'geo': g,
         'transportCost': transportCost,
-        'transportKnown': transportCost != null,
-        'transportMode': transportMode,
-        if (bestTrip != null) 'tripId': bestTrip['id'],
-        'netEarnings': netEarnings,
+        'transportKnown': transportCost != null && method != 'ReLoop',
+        'transportMode': method ?? 'To arrange',
+        'netEarnings': method == 'Seller delivery'
+            ? (transportCost == null ? null : grossValue - transportCost)
+            : grossValue,
+        'acquisitionCost': method == 'ReLoop'
+            ? (transportCost == null ? null : grossValue + transportCost)
+            : grossValue,
         'exactMaterial': d['material'] == x['material'],
         'priorOrders': priorCount,
         'stakeholderFit': stakeholderFit,
@@ -1153,23 +1216,8 @@ J apply(J s, String action, J p) {
       });
     }
     matches.sort((a, b) {
-      final pa = (a['priorOrders'] as int? ?? 0) > 0 ? 0 : 1;
-      final pb = (b['priorOrders'] as int? ?? 0) > 0 ? 0 : 1;
-      if (pa != pb) return pa.compareTo(pb);
-      final na = a['netEarnings'] as int?;
-      final nb = b['netEarnings'] as int?;
-      if (na != null && nb != null && na != nb) return nb.compareTo(na);
-      if (na != null && nb == null) return -1;
-      if (na == null && nb != null) return 1;
-      final sa = a['stakeholderFit'] == true ? 0 : 1;
-      final sb = b['stakeholderFit'] == true ? 0 : 1;
-      if (sa != sb) return sa.compareTo(sb);
-      final ga = a['grossValue'] as int;
-      final gb = b['grossValue'] as int;
-      if (ga != gb) return gb.compareTo(ga);
-      return (a['exactMaterial'] == true ? 0 : 1).compareTo(
-        b['exactMaterial'] == true ? 0 : 1,
-      );
+      final cmp = (b['score'] as num).compareTo(a['score']);
+      return cmp != 0 ? cmp : a['demandId'].compareTo(b['demandId']);
     });
     return matches;
   }
@@ -1180,12 +1228,17 @@ J apply(J s, String action, J p) {
     final qual = p['quality'];
     final loc = (p['location'] ?? '').toString().trim().toLowerCase();
     final activeSupplies = rows('supplies')
-        .where((x) => (x['kg'] as int? ?? 0) > 0 && (x['price'] as int? ?? 0) > 0)
+        .where(
+          (x) => (x['kg'] as int? ?? 0) > 0 && (x['price'] as int? ?? 0) > 0,
+        )
         .toList();
     final activeDemands = rows('demands')
-        .where((d) => (d['kg'] as int? ?? 0) > 0 && (d['price'] as int? ?? 0) > 0)
+        .where(
+          (d) => (d['kg'] as int? ?? 0) > 0 && (d['price'] as int? ?? 0) > 0,
+        )
         .toList();
-    bool matchesCat(dynamic row) => _unit(row)==_unit(p) && _categoryOf(row['material']) == cat;
+    bool matchesCat(dynamic row) =>
+        _unit(row) == _unit(p) && _categoryOf(row['material']) == cat;
     final compSupplies = activeSupplies.where(matchesCat).toList();
     final compDemands = activeDemands.where(matchesCat).toList();
     final genuinePrices = <int>[
@@ -1197,7 +1250,9 @@ J apply(J s, String action, J p) {
         if (r['demo'] == true || r['catalog'] != null) r['price'] as int,
     ];
     final useGenuine = genuinePrices.length >= 2;
-    final poolPrices = (useGenuine ? genuinePrices : [...genuinePrices, ...demoPrices])..sort();
+    final poolPrices =
+        (useGenuine ? genuinePrices : [...genuinePrices, ...demoPrices])
+          ..sort();
     if (poolPrices.length < 2) {
       return {
         'sufficient': false,
@@ -1213,7 +1268,10 @@ J apply(J s, String action, J p) {
       for (final r in [...compSupplies, ...compDemands])
         if (r['material'] == mat &&
             (qual == null || r['quality'] == null || r['quality'] == qual) &&
-            (loc.isEmpty || (r['location'] ?? '').toString().toLowerCase().contains(loc.split(',').first.trim())))
+            (loc.isEmpty ||
+                (r['location'] ?? '').toString().toLowerCase().contains(
+                  loc.split(',').first.trim(),
+                )))
           r['price'] as int,
     ]..sort();
     final ref = exactMatches.length >= 2 ? exactMatches : poolPrices;
@@ -1236,22 +1294,22 @@ J apply(J s, String action, J p) {
 
   if (action == 'matchBuyers') {
     final x = getRow('supplies', p['supplyId']);
-    return {
-      'supply': x,
-      'buyers': matchBuyersForSupply(x),
-    };
+    return {'supply': x, 'buyers': matchBuyersForSupply(x)};
   }
 
   if (action == 'collectorOpportunities') {
-    final myTrips = rows('trips')
-        .where((t) => t['owner'] == uid && (t['capacity'] as int? ?? 0) > 0)
-        .toList()
-      ..sort((a, b) => (b['capacity'] as int).compareTo(a['capacity'] as int));
+    final myTrips =
+        rows('trips')
+            .where((t) => t['owner'] == uid && (t['capacity'] as int? ?? 0) > 0)
+            .toList()
+          ..sort(
+            (a, b) => (b['capacity'] as int).compareTo(a['capacity'] as int),
+          );
     final J? activeTrip = p['tripId'] is int
         ? myTrips.where((t) => t['id'] == p['tripId']).firstOrNull
         : myTrips.firstOrNull;
-    final int vehicleCapacity = p['vehicleCapacity'] is int &&
-            (p['vehicleCapacity'] as int) > 0
+    final int vehicleCapacity =
+        p['vehicleCapacity'] is int && (p['vehicleCapacity'] as int) > 0
         ? min(p['vehicleCapacity'] as int, activeTrip?['capacity'] as int? ?? 0)
         : (activeTrip?['capacity'] as int? ?? 0);
     final deliveredWithBuyer = <int, int>{};
@@ -1261,16 +1319,19 @@ J apply(J s, String action, J p) {
         deliveredWithBuyer[b] = (deliveredWithBuyer[b] ?? 0) + 1;
       }
     }
-    final openSupplies = rows('supplies')
-        .where((x) => (x['kg'] as int? ?? 0) > 0 && x['hubId'] == null)
-        .toList();
+    final openSupplies = rows(
+      'supplies',
+    ).where((x) => (x['kg'] as int? ?? 0) > 0 && x['hubId'] == null).toList();
     final opportunities = <J>[];
     for (final J d in rows('demands')) {
       final dKg = d['kg'] as int? ?? 0;
       if (dKg <= 0 || (!city && d['owner'] == uid)) continue;
       final dCat = _categoryOf(d['material']);
       final candidates = openSupplies.where((x) {
-        if (_unit(x)!='kg' || _unit(d)!='kg' || (!city && x['owner'] == uid)) return false;
+        if (_unit(x) != 'kg' ||
+            _unit(d) != 'kg' ||
+            (!city && x['owner'] == uid))
+          return false;
         if (_categoryOf(x['material']) != dCat) return false;
         if (_grade(x) < _grades.indexOf(d['minQuality'] ?? 'Any')) {
           return false;
@@ -1359,10 +1420,12 @@ J apply(J s, String action, J p) {
       final industryPrice = d['price'] as int? ?? 0;
       final industryPayment = combinedKg * industryPrice;
       final fulfillmentPct = (100 * combinedKg / dKg).round().clamp(0, 100);
-      final double? estDist =
-          distanceKnown ? double.parse((routeKm < 0.2 ? 0.2 : routeKm).toStringAsFixed(1)) : null;
-      final int? estDurationMin =
-          estDist != null ? max(1, (estDist / 28 * 60).round()) : null;
+      final double? estDist = distanceKnown
+          ? double.parse((routeKm < 0.2 ? 0.2 : routeKm).toStringAsFixed(1))
+          : null;
+      final int? estDurationMin = estDist != null
+          ? max(1, (estDist / 28 * 60).round())
+          : null;
 
       int? estExpenses;
       bool expensesKnown = false;
@@ -1375,20 +1438,21 @@ J apply(J s, String action, J p) {
       }
 
       final grossSpread = industryPayment - supplierPayments;
-      final int? aggNetEarnings =
-          expensesKnown ? grossSpread - estExpenses! : null;
+      final int? aggNetEarnings = expensesKnown
+          ? grossSpread - estExpenses!
+          : null;
       final int? transportFee = activeTrip?['cost'] as int?;
-      final int? transportNetEarnings =
-          (transportFee != null && expensesKnown)
-              ? transportFee - estExpenses!
-              : null;
+      final int? transportNetEarnings = (transportFee != null && expensesKnown)
+          ? transportFee - estExpenses!
+          : null;
 
       final shortfalls = <String>[
         if (combinedKg < dKg)
           'Partial fulfillment: $combinedKg of $dKg kg ($fulfillmentPct%)',
         if (grossSpread <= 0)
           'Supplier cost (₹$supplierPayments) meets or exceeds buyer offer (₹$industryPayment)',
-        if (!expensesKnown) 'Collection & fuel expenses unknown (add a trip rate card)',
+        if (!expensesKnown)
+          'Collection & fuel expenses unknown (add a trip rate card)',
       ];
       final priorCount = deliveredWithBuyer[d['owner']] ?? 0;
       final oppReasons = <String>[
@@ -1416,7 +1480,7 @@ J apply(J s, String action, J p) {
         'material': d['material'],
         'category': dCat,
         'minQuality': d['minQuality'] ?? 'Any',
-        'unit':_unit(d),
+        'unit': _unit(d),
         'requiredKg': dKg,
         'combinedKg': combinedKg,
         'fulfillmentPct': fulfillmentPct,
@@ -1483,12 +1547,10 @@ J apply(J s, String action, J p) {
     if (d['kg'] <= 0 || (!city && d['owner'] == uid)) {
       reject('Demand is no longer available');
     }
-    final model = _choice(
-      p,
-      'model',
-      const ['aggregation', 'transportation'],
+    final model = _choice(p, 'model', const [
       'aggregation',
-    );
+      'transportation',
+    ], 'aggregation');
     final rawParts = p['parts'];
     if (rawParts is! List || rawParts.isEmpty) {
       reject('Select at least one supplier listing');
@@ -1507,7 +1569,10 @@ J apply(J s, String action, J p) {
       if (take <= 0 || !seenIds.add(sid)) reject('Invalid quantity');
       final x = getRow('supplies', sid);
       if (x['hubId'] != null ||
-          _unit(x)!='kg' || _unit(d)!='kg' || (!city && x['owner']==uid) || x['kg'] < take ||
+          _unit(x) != 'kg' ||
+          _unit(d) != 'kg' ||
+          (!city && x['owner'] == uid) ||
+          x['kg'] < take ||
           _categoryOf(x['material']) != dCat ||
           _grade(x) < _grades.indexOf(d['minQuality'] ?? 'Any') ||
           (d['localOnly'] == true && !_near(x, d))) {
@@ -1533,21 +1598,21 @@ J apply(J s, String action, J p) {
         ? p['tripId'] as int
         : null;
     if (tripId == null) reject('Publish or select a vehicle route first');
-        {
-          final t = getRow('trips', tripId);
+    {
+      final t = getRow('trips', tripId);
       if (t['owner'] != uid || t['capacity'] < totalKg) {
         reject('Selected trip lacks sufficient capacity');
       }
     }
-    final int? estExpenses = p['estimatedExpenses'] is int &&
-            (p['estimatedExpenses'] as int) >= 0
+    final int? estExpenses =
+        p['estimatedExpenses'] is int && (p['estimatedExpenses'] as int) >= 0
         ? p['estimatedExpenses'] as int
         : null;
     final int fee = model == 'transportation'
         ? _cost(p, 'collectionFee', 0)
         : (estExpenses ?? 0);
     final industryPayment = totalKg * (d['price'] as int? ?? 0);
-        final terms = <String,dynamic>{
+    final terms = <String, dynamic>{
       'owner': d['owner'],
       'buyerId': d['owner'],
       'demandId': d['id'],
@@ -1574,38 +1639,89 @@ J apply(J s, String action, J p) {
       if (!demo)
         'expiresAt': now.add(const Duration(hours: 24)).toIso8601String(),
       'updated': now.toIso8601String(),
-          };
-          final parties = {d['owner'], ...orderParts.map((x)=>x['owner'])}.toList();
-          if(rows('offers').any((a)=>a['agreement']==true && a['owner']==uid && a['status']=='Awaiting consent' && a['terms']['demandId']==d['id'])) reject('Resolve your existing proposal first');
-          add('offers', {'agreement':true,'status':'Awaiting consent','parties':parties,'approvals':[], 'terms':terms});
+    };
+    final parties = {d['owner'], ...orderParts.map((x) => x['owner'])}.toList();
+    if (rows('offers').any(
+      (a) =>
+          a['agreement'] == true &&
+          a['owner'] == uid &&
+          a['status'] == 'Awaiting consent' &&
+          a['terms']['demandId'] == d['id'],
+    ))
+      reject('Resolve your existing proposal first');
+    add('offers', {
+      'agreement': true,
+      'status': 'Awaiting consent',
+      'parties': parties,
+      'approvals': [],
+      'terms': terms,
+    });
+  }
+  if (action == 'collectorDecision') {
+    final a = getRow('offers', p['id']);
+    if (a['agreement'] != true || a['status'] != 'Awaiting consent')
+      reject('Agreement is not pending');
+    final parties = a['parties'] as List, approvals = a['approvals'] as List;
+    final decision = p['decision'];
+    if (decision == 'cancel' && uid == a['owner']) {
+      a['status'] = 'Cancelled';
+    } else if (decision == 'reject' && parties.contains(uid)) {
+      a['status'] = 'Rejected';
+    } else if (decision == 'approve' &&
+        parties.contains(uid) &&
+        !approvals.contains(uid)) {
+      final o = a['terms'] as J;
+      if (parties.every((id) => id == uid || approvals.contains(id))) {
+        final d = getRow('demands', o['demandId']),
+            t = getRow('trips', o['tripId']);
+        final n = o['kg'] as int;
+        if (d['kg'] < n ||
+            d['owner'] != o['buyerId'] ||
+            d['price'] * n != o['industryPayment'] ||
+            d['material'] != o['material'] ||
+            d['location'] != o['location'] ||
+            (d['deadline'] != null &&
+                !DateTime.parse(d['deadline']).isAfter(now)) ||
+            t['owner'] != a['owner'] ||
+            t['capacity'] < n)
+          reject('Demand or route changed; request a new proposal');
+        for (final part in o['parts']) {
+          final x = getRow('supplies', part['id']);
+          if (x['kg'] < part['kg'] ||
+              x['hubId'] != null ||
+              x['owner'] != part['owner'] ||
+              x['price'] != part['price'] ||
+              x['location'] != part['location'] ||
+              (x['quality'] ?? 'Mixed') != part['quality'] ||
+              _grade(x) < _grades.indexOf(d['minQuality'] ?? 'Any') ||
+              d['localOnly'] == true && !_near(x, d) ||
+              _categoryOf(x['material']) != _categoryOf(d['material']))
+            reject('Supplier terms changed; request a new proposal');
         }
-        if(action=='collectorDecision') {
-          final a=getRow('offers',p['id']);
-          if(a['agreement']!=true || a['status']!='Awaiting consent') reject('Agreement is not pending');
-          final parties=a['parties'] as List, approvals=a['approvals'] as List;
-          final decision=p['decision'];
-          if(decision=='cancel' && uid==a['owner']) { a['status']='Cancelled'; }
-          else if(decision=='reject' && parties.contains(uid)) { a['status']='Rejected'; }
-          else if(decision=='approve' && parties.contains(uid) && !approvals.contains(uid)) {
-            final o=a['terms'] as J;
-            if(parties.every((id)=>id==uid || approvals.contains(id))) {
-              final d=getRow('demands',o['demandId']), t=getRow('trips',o['tripId']);
-              final n=o['kg'] as int;
-              if(d['kg']<n || d['owner']!=o['buyerId'] || d['price']*n!=o['industryPayment'] || d['material']!=o['material'] || d['location']!=o['location'] || (d['deadline']!=null && !DateTime.parse(d['deadline']).isAfter(now)) || t['owner']!=a['owner'] || t['capacity']<n) reject('Demand or route changed; request a new proposal');
-              for(final part in o['parts']) {
-                final x=getRow('supplies',part['id']);
-                if(x['kg']<part['kg'] || x['hubId']!=null || x['owner']!=part['owner'] || x['price']!=part['price'] || x['location']!=part['location'] || (x['quality']??'Mixed')!=part['quality'] || _grade(x)<_grades.indexOf(d['minQuality']??'Any') || d['localOnly']==true&&!_near(x,d) || _categoryOf(x['material'])!=_categoryOf(d['material'])) reject('Supplier terms changed; request a new proposal');
-              }
-              for(final part in o['parts']) { final x=getRow('supplies',part['id']); x['kg']-=part['kg']; invalidate(x['id']); }
-              d['kg']-=n; t['capacity']-=n;
-              final order=add('orders',{...o,'agreementId':a['id'],'acceptedAt':now.toIso8601String(),if(!demo)'expiresAt':now.add(const Duration(hours:24)).toIso8601String()});
-              a['orderId']=order['id']; a['status']='Agreed';
-            }
-            approvals.add(uid);
-          } else { reject('Not permitted to respond to this agreement'); }
+        for (final part in o['parts']) {
+          final x = getRow('supplies', part['id']);
+          x['kg'] -= part['kg'];
+          invalidate(x['id']);
         }
+        d['kg'] -= n;
+        t['capacity'] -= n;
+        final order = add('orders', {
+          ...o,
+          'agreementId': a['id'],
+          'acceptedAt': now.toIso8601String(),
+          if (!demo)
+            'expiresAt': now.add(const Duration(hours: 24)).toIso8601String(),
+        });
+        a['orderId'] = order['id'];
+        a['status'] = 'Agreed';
+      }
+      approvals.add(uid);
+    } else {
+      reject('Not permitted to respond to this agreement');
+    }
+  }
 
-        J? createdSupply;
+  J? createdSupply;
   if (action == 'supply' || action == 'demand') {
     final cadence = p['cadence'] ?? 'Once';
     if (!['Weekly', 'Monthly', 'Once'].contains(cadence))
@@ -1624,13 +1740,14 @@ J apply(J s, String action, J p) {
     final created = add(action == 'supply' ? 'supplies' : 'demands', {
       'createdAt': now.toIso8601String(),
       'kg': amount(p, 'kg'),
-      'unit':_unit(p),
+      'unit': _unit(p),
       'material': material(p),
       'price': intent == null ? _cost(p, 'price', null) : _lotPrice(p, intent),
       'location': text(p, 'location'),
       if (parseGeo(p['geo']) ?? user['geo'] case final J g) 'geo': g,
       'originalKg': amount(p, 'kg'),
       if (action == 'demand') ...{
+        ..._demandTransport(p),
         if (p['deadline'] != null) 'deadline': _future(p, 'deadline', now),
         'minQuality': _choice(p, 'minQuality', _grades, 'Any'),
         'recovery': _choice(p, 'recovery', ['Auto', ..._methods], 'Auto'),
@@ -1662,6 +1779,9 @@ J apply(J s, String action, J p) {
   }
   if (action == 'trip') {
     require('Transporter');
+    final origin = optText(p, 'origin', max: 100);
+    final tripGeo = parseGeo(p['geo']);
+    final originGeo = parseGeo(p['originGeo']);
     add('trips', {
       'capacity': amount(p, 'capacity'),
       'fuelPrice': _cost(p, 'fuelPrice', 95, low: 1, high: 500),
@@ -1671,7 +1791,10 @@ J apply(J s, String action, J p) {
         'availableAt': _future(p, 'availableAt', now),
       'cost': amount(p, 'cost'),
       'km': amount(p, 'km'),
+      'origin': origin.isNotEmpty ? origin : (user['location'] ?? ''),
       'location': text(p, 'location'),
+      if (tripGeo != null) 'geo': tripGeo,
+      if (originGeo != null) 'originGeo': originGeo,
     });
   }
   if (action == 'combine') {
@@ -1679,7 +1802,8 @@ J apply(J s, String action, J p) {
     final base = getRow('demands', p['demandId']);
     final reserved = rows('orders').map((o) => o['demandId']).toSet();
     bool eligible(J x) =>
-        _unit(x)==_unit(base) && x['owner'] == uid &&
+        _unit(x) == _unit(base) &&
+        x['owner'] == uid &&
         x['kg'] > 0 &&
         x['round'] == null &&
         x['collectionId'] == null &&
@@ -1693,7 +1817,10 @@ J apply(J s, String action, J p) {
           'minQuality',
           'recovery',
           'localOnly',
-        ].every((k) => base[k] == x[k]);
+          'deliveryMethod',
+        ].every((k) => base[k] == x[k]) &&
+        (base['budget'] == null) == (x['budget'] == null) &&
+        (base['volume'] == null) == (x['volume'] == null);
     if (!eligible(base)) reject('Choose an unbooked demand of your own');
     final others = rows(
       'demands',
@@ -1701,6 +1828,14 @@ J apply(J s, String action, J p) {
     if (others.isEmpty) reject('No compatible requests');
     final kg = others.fold<int>(base['kg'], (sum, x) => sum + (x['kg'] as int));
     if (kg > 1000000) reject('Combined quantity too large');
+    final totals = <String, int>{};
+    for (final key in ['budget', 'volume']) {
+      if (base[key] == null) continue;
+      final total = others.fold<int>(base[key], (n, x) => n + (x[key] as int));
+      if (total > 1000000) reject('Combined $key too large');
+      totals[key] = total;
+    }
+    base.addAll(totals);
     for (final x in others) {
       x['combinedInto'] = base['id'];
       x['kg'] = 0;
@@ -1708,7 +1843,142 @@ J apply(J s, String action, J p) {
     base['kg'] = kg;
     base['originalKg'] = kg;
   }
-  if (action == 'match' || action == 'accept') {
+  if (action == 'requestTransport' && p['demandId'] == null) {
+    require('Industry');
+    final mode = _choice(p, 'deliveryMethod', _modes, 'ReLoop');
+    final destLoc = optText(p, 'location').isNotEmpty
+        ? text(p, 'location')
+        : text(user, 'location');
+    final destGeo = parseGeo(p['geo']) ?? user['geo'];
+    final recipientName = optText(p, 'recipientName', max: 100);
+    if (p['standalone'] == true) {
+      if (mode != 'ReLoop') {
+        reject('Standalone transport requires ReLoop transport');
+      }
+      final mat = material(p);
+      final rawPickups = p['pickups'] ?? p['parts'];
+      if (rawPickups is! List || rawPickups.isEmpty || rawPickups.length > 20) {
+        reject('Add at least one pickup stop');
+      }
+      final parts = <J>[];
+      var totalKg = 0;
+      for (final raw in rawPickups) {
+        if (raw is! J) reject('Invalid pickup stop');
+        final stopLoc = text(raw, 'location');
+        final stopKg = amount(raw, 'kg');
+        final stopName = optText(raw, 'name', max: 100);
+        final stopGeo =
+            parseGeo(raw['geo']) ??
+            (rawPickups.length == 1 ? user['geo'] : null);
+        totalKg += stopKg;
+        if (totalKg > 1000000) reject('Total weight too large');
+        parts.add({
+          'id': 0,
+          'owner': uid,
+          'name': stopName.isNotEmpty ? stopName : user['name'],
+          'location': stopLoc,
+          if (stopGeo != null) 'geo': stopGeo,
+          'kg': stopKg,
+          'price': 0,
+          'quality': 'Mixed',
+          'intent': 'Transport',
+        });
+      }
+      final terms = _terms({'payer': 'requester', ...p}, mode, null);
+      final dest = {
+        'owner': uid,
+        'name': recipientName.isNotEmpty ? recipientName : user['name'],
+        'location': destLoc,
+        if (destGeo != null) 'geo': destGeo,
+        'material': mat,
+        'unit': 'kg',
+      };
+      _openFreight(
+        terms,
+        dest,
+        parts,
+        add,
+        rows('offers'),
+        now,
+        standalone: true,
+        requesterId: uid,
+      );
+    } else {
+      final rawParts =
+          p['parts'] ??
+          (p['supplyId'] != null
+              ? [
+                  {'id': p['supplyId'], 'kg': p['kg']},
+                ]
+              : null);
+      if (rawParts is! List || rawParts.isEmpty || rawParts.length > 20) {
+        reject('Select at least one supply listing');
+      }
+      final parts = <J>[];
+      final seenIds = <int>{};
+      String? cat;
+      String? firstMat;
+      var totalKg = 0;
+      for (final raw in rawParts) {
+        if (raw is! J) reject('Invalid supply selection');
+        final sid = raw['id'] ?? raw['supplyId'];
+        if (sid is! int || !seenIds.add(sid)) reject('Invalid supply listing');
+        final x = getRow('supplies', sid);
+        final take = raw['kg'] == null ? x['kg'] as int : amount(raw, 'kg');
+        if (x['closed'] == true || x['hubId'] != null || x['kg'] < take) {
+          reject('Supply listing #$sid is unavailable');
+        }
+        if (mode == 'ReLoop' && _unit(x) != 'kg') {
+          reject('Use a weighed load');
+        }
+        final xCat = _categoryOf(x['material']);
+        cat ??= xCat;
+        firstMat ??= x['material'] as String;
+        if (xCat != cat || _unit(x) != 'kg') {
+          reject('Combine compatible weighed materials only');
+        }
+        totalKg += take;
+        if (totalKg > 1000000) reject('Total weight too large');
+        parts.add({
+          'id': x['id'],
+          'owner': x['owner'],
+          'name': x['name'],
+          ..._stop(x),
+          'kg': take,
+          'price': x['price'],
+          'listedPrice': x['price'],
+          'quality': x['quality'] ?? 'Mixed',
+          'intent': x['intent'] ?? 'Sell',
+        });
+      }
+      final allMine = parts.every((a) => a['owner'] == uid);
+      final terms = _terms(
+        {'payer': allMine ? 'supplier' : 'buyer', ...p},
+        mode,
+        null,
+      );
+      final dest = {
+        'owner': uid,
+        'name': recipientName.isNotEmpty ? recipientName : user['name'],
+        'location': destLoc,
+        if (destGeo != null) 'geo': destGeo,
+        'material': firstMat!,
+        'unit': 'kg',
+      };
+      _openFreight(
+        terms,
+        dest,
+        parts,
+        add,
+        rows('offers'),
+        now,
+        requesterId: uid,
+      );
+    }
+  }
+  if (action == 'match' ||
+      action == 'accept' ||
+      (action == 'requestTransport' && p['demandId'] != null)) {
     final d = getRow('demands', p['demandId']);
     if (d['kg'] <= 0) reject('Demand already filled');
     final deadline = d['deadline'];
@@ -1730,7 +2000,8 @@ J apply(J s, String action, J p) {
         rows('supplies')
             .where(
               (x) =>
-                  _unit(x)==_unit(d) && x['round'] == d['round'] &&
+                  _unit(x) == _unit(d) &&
+                  x['round'] == d['round'] &&
                   x['region'] == d['region'] &&
                   _grade(x) >= _grades.indexOf(d['minQuality'] ?? 'Any') &&
                   (d['localOnly'] != true || _near(x, d)) &&
@@ -1742,7 +2013,13 @@ J apply(J s, String action, J p) {
             )
             .toList()
           ..sort((a, b) {
-            final cmp = _priority(a, d).compareTo(_priority(b, d));
+            final cmp = d['deliveryMethod'] == null
+                ? _priority(a, d).compareTo(_priority(b, d))
+                : _marketFit(
+                    b,
+                    d,
+                    buying: true,
+                  ).compareTo(_marketFit(a, d, buying: true));
             if (cmp != 0) return cmp;
             final size = b['kg'].compareTo(a['kg']) as int;
             return size != 0 ? size : a['id'].compareTo(b['id']);
@@ -1797,7 +2074,8 @@ J apply(J s, String action, J p) {
         rows('trips')
             .where(
               (t) =>
-                  _unit(d)=='kg' && t['round'] == d['round'] &&
+                  _unit(d) == 'kg' &&
+                  t['round'] == d['round'] &&
                   t['collectionId'] == d['collectionId'] &&
                   t['capacity'] >= weight &&
                   !pickupOnly.contains(t['owner']) &&
@@ -1855,7 +2133,9 @@ J apply(J s, String action, J p) {
     final plan = parts.isEmpty
         ? 'No eligible lots'
         : _plan(d, candidates.first);
-    final estimate = _unit(d)=='kg' ? _avoided(d['material'], plan, weight) : null;
+    final estimate = _unit(d) == 'kg'
+        ? _avoided(d['material'], plan, weight)
+        : null;
     if (weight == 0) options.clear();
     final completed = <int, int>{}, assigned = <int, int>{};
     for (final o in rows('orders')) {
@@ -1895,82 +2175,183 @@ J apply(J s, String action, J p) {
           if ((completed[owner] ?? 0) > 0)
             '${completed[owner]} completed ${(completed[owner] ?? 0) == 1 ? 'delivery' : 'deliveries'}',
         ],
-        if (delta >= 0) '₹$delta under budget' else '₹${delta.abs()} over budget',
+        if (delta >= 0)
+          '₹$delta under budget'
+        else
+          '₹${delta.abs()} over budget',
       ];
     }
     if (action == 'match')
       return {
+        'buyerRole': _buyerRole(d),
+        if (d['deliveryMethod'] != null) 'deliveryMethod': d['deliveryMethod'],
+        if (d['budget'] != null) 'budget': d['budget'],
+        if (d['volume'] != null) 'volume': d['volume'],
         'parts': parts,
         'options': options,
         'left': left,
         'solo': solo,
         'bookableKg': weight,
         'explanation':
-            "$plan · $weight of ${d['kg']} ${_unit(d)}. Ranked by recovery fit, grade, city and price. ${estimate == null ? 'Carbon estimate unavailable.' : 'Potential $estimate kg CO₂e avoided vs landfill (US EPA proxy).'}",
+            "$plan · $weight of ${d['kg']} ${_unit(d)}. ${d['deliveryMethod'] ?? 'Transport to arrange'} · Ranked by fit, quality, proximity and cost. ${estimate == null ? 'Carbon estimate unavailable.' : 'Potential $estimate kg CO₂e avoided vs landfill (US EPA proxy).'}",
       };
     require('Industry');
-    if (d['owner'] != uid || weight == 0)
-      reject('Only the buyer can book available stock');
-    if ((left > 0 || p.containsKey('expectedKg')) && p['expectedKg'] != d['kg'])
-      reject('Review the remaining demand');
-    if (left > 0 && d['round'] != null) reject('Practice needs all five lots');
-    final trip = options
-        .where((t) => t['id'] == p['tripId'] && p['tripId'] is int)
-        .firstOrNull;
-    if (trip == null) reject('Trip no longer available');
-    final preview = p['parts'];
-    if (preview is! List || preview.length != parts.length)
-      reject('Refresh the match');
-    for (final (i, part) in parts.indexed) {
-      final prior = preview[i];
-      if (prior is! J || part.entries.any((e) => prior[e.key] != e.value))
-        reject('Supply changed. Refresh the match.');
-    }
-    for (final (i, part) in parts.indexed) {
-      candidates[i]['kg'] -= part['kg'];
-      invalidate(part['id']);
-    }
-    if (trip['id'] > 0) getRow('trips', trip['id'])['capacity'] -= weight;
-    add('orders', {
-      'buyerId': d['owner'],
-      'demandId': d['id'],
-      'tripId': trip['id'],
-      'material': d['material'],
-      'kg': weight,
-      'unit':_unit(d),
-      'plannedMethod': plan,
-      'acceptedAt': now.toIso8601String(),
-      'budgetDelta': budget - landedBase - trip['cost'],
-      'parts': parts,
-      'carrier': trip['owner'],
-      'trip': trip['name'],
-      'cost': trip['cost'],
-      'solo': solo,
-      'status': 'Accepted',
-      if (!demo && !judging) 'secureHandoff': true,
-      if (!demo)
-        'expiresAt': now.add(const Duration(hours: 24)).toIso8601String(),
-      'score': trip['score'],
-      if (trip['operatingCost'] != null) 'operatingCost': trip['operatingCost'],
-      if (trip['dieselKg'] != null) ...{
-        'dieselKg': trip['dieselKg'],
-        'fuelLitres': trip['fuelLitres'],
-        'factor': 'Diesel scenario 2.64 kg CO2/L, tailpipe only',
-      },
-      if (trip['availableAt'] != null) 'schedule': trip['availableAt'],
-      if (deadline != null) 'deadline': deadline,
-      'updated': now.toIso8601String(),
-      'location': d['location'],
-    });
-    d['kg'] = left;
-    if (demo && d['round'] != null) {
-      for (final t in rows('trips')) {
-        if (t['round'] == d['round']) t['capacity'] = 0;
+    if (action == 'requestTransport' &&
+        accountRole == 'Collector' &&
+        d['owner'] != uid) {
+      final rawParts = p['parts'];
+      if (rawParts is! List || rawParts.isEmpty) {
+        reject('Select at least one supplier listing');
+      }
+      final dCat = _categoryOf(d['material']);
+      final freightParts = <J>[];
+      final seenIds = <int>{};
+      var totalKg = 0;
+      for (final raw in rawParts) {
+        if (raw is! J) reject('Invalid supplier selection');
+        final sid = raw['id'] ?? raw['supplyId'];
+        final take = raw['kg'];
+        if (sid is! int || take is! int || take <= 0 || !seenIds.add(sid)) {
+          reject('Invalid quantity');
+        }
+        final x = getRow('supplies', sid);
+        if (x['hubId'] != null ||
+            _unit(x) != 'kg' ||
+            _unit(d) != 'kg' ||
+            x['kg'] < take ||
+            _categoryOf(x['material']) != dCat ||
+            _grade(x) < _grades.indexOf(d['minQuality'] ?? 'Any') ||
+            (d['localOnly'] == true && !_near(x, d))) {
+          reject('Supply listing #$sid is no longer compatible or available');
+        }
+        totalKg += take;
+        freightParts.add({
+          'id': x['id'],
+          'owner': x['owner'],
+          'name': x['name'],
+          ..._stop(x),
+          'kg': take,
+          'price': x['price'],
+          'listedPrice': x['price'],
+          'quality': x['quality'] ?? 'Mixed',
+          'intent': x['intent'] ?? 'Sell',
+        });
+      }
+      if (totalKg > d['kg']) reject('Combined quantity exceeds buyer demand');
+      final mode = _choice(
+        p,
+        'deliveryMethod',
+        _modes,
+        d['deliveryMethod'] ?? 'ReLoop',
+      );
+      if (mode == 'ReLoop' && _unit(d) != 'kg') reject('Use a weighed load');
+      _openFreight(
+        _terms(p, mode, d),
+        d,
+        freightParts,
+        add,
+        rows('offers'),
+        now,
+        requesterId: uid,
+      );
+    } else {
+      if (d['owner'] != uid || weight == 0)
+        reject('Only the buyer can book available stock');
+      if (action == 'accept' &&
+          !demo &&
+          d['deliveryMethod'] != null &&
+          d['collectionId'] == null)
+        reject('Request transport and confirm with suppliers first');
+      if (action != 'requestTransport' &&
+          (left > 0 || p.containsKey('expectedKg')) &&
+          p['expectedKg'] != d['kg'])
+        reject('Review the remaining demand');
+      if (left > 0 && d['round'] != null)
+        reject('Practice needs all five lots');
+      final trip = options
+          .where((t) => t['id'] == p['tripId'] && p['tripId'] is int)
+          .firstOrNull;
+      if (action != 'requestTransport' && trip == null)
+        reject('Trip no longer available');
+      final preview = p['parts'];
+      if (preview is! List || preview.length != parts.length)
+        reject('Refresh the match');
+      for (final (i, part) in parts.indexed) {
+        final prior = preview[i];
+        if (prior is! J || part.entries.any((e) => prior[e.key] != e.value))
+          reject('Supply changed. Refresh the match.');
+      }
+      if (action == 'requestTransport') {
+        final mode = _choice(
+          p,
+          'deliveryMethod',
+          _modes,
+          d['deliveryMethod'] ?? 'Buyer pickup',
+        );
+        if (mode == 'ReLoop' && _unit(d) != 'kg') reject('Use a weighed load');
+        _openFreight(
+          _terms(p, mode, d),
+          d,
+          [
+            for (final (i, a) in parts.indexed) {...a, ..._stop(candidates[i])},
+          ],
+          add,
+          rows('offers'),
+          now,
+        );
+      } else {
+        if (trip == null) reject('Refresh the match');
+        for (final (i, part) in parts.indexed) {
+          candidates[i]['kg'] -= part['kg'];
+          invalidate(part['id']);
+        }
+        if (trip['id'] > 0) getRow('trips', trip['id'])['capacity'] -= weight;
+        add('orders', {
+          'buyerId': d['owner'],
+          'demandId': d['id'],
+          'tripId': trip['id'],
+          'material': d['material'],
+          'kg': weight,
+          'unit': _unit(d),
+          'plannedMethod': plan,
+          'acceptedAt': now.toIso8601String(),
+          'budgetDelta': budget - landedBase - trip['cost'],
+          'parts': parts,
+          'carrier': trip['owner'],
+          'trip': trip['name'],
+          'cost': trip['cost'],
+          'solo': solo,
+          'status': 'Accepted',
+          if (!demo && !judging) 'secureHandoff': true,
+          if (!demo)
+            'expiresAt': now.add(const Duration(hours: 24)).toIso8601String(),
+          'score': trip['score'],
+          if (trip['operatingCost'] != null)
+            'operatingCost': trip['operatingCost'],
+          if (trip['dieselKg'] != null) ...{
+            'dieselKg': trip['dieselKg'],
+            'fuelLitres': trip['fuelLitres'],
+            'factor': 'Diesel scenario 2.64 kg CO2/L, tailpipe only',
+          },
+          if (trip['availableAt'] != null) 'schedule': trip['availableAt'],
+          if (deadline != null) 'deadline': deadline,
+          'updated': now.toIso8601String(),
+          'location': d['location'],
+        });
+        d['kg'] = left;
+        if (demo && d['round'] != null) {
+          for (final t in rows('trips')) {
+            if (t['round'] == d['round']) t['capacity'] = 0;
+          }
+        }
       }
     }
   }
   if (action == 'recover') {
     final o = getRow('orders', p['orderId']);
+    if (o['standalone'] == true) {
+      reject('Standalone transport orders do not record material recovery');
+    }
     if (o['owner'] != uid ||
         o['status'] != 'Delivered' ||
         o['method'] != null ||
@@ -1982,10 +2363,12 @@ J apply(J s, String action, J p) {
     if (!_methods.contains(method)) reject('Choose a recovery method');
     o['method'] = method;
     o['recoveredAt'] = now.toIso8601String();
-    if (_unit(o)=='kg' && _avoided(o['material'], method, o['kg']) != null)
+    if (_unit(o) == 'kg' && _avoided(o['material'], method, o['kg']) != null)
       o['impactSource'] = 'US EPA WARM v16 exhibit 5-3 vs landfill';
   }
   if (!custody &&
+      !_freightActions.contains(action) &&
+      action != 'requestTransport' &&
       ![
         'startCollection',
         'createHub',
@@ -2047,7 +2430,11 @@ J apply(J s, String action, J p) {
           completedByOwner['$sOwner'] = (completedByOwner['$sOwner'] ?? 0) + 1;
         }
       }
-    } else if (const ['Accepted', 'Collected', 'Failed'].contains(o['status'])) {
+    } else if (const [
+      'Accepted',
+      'Collected',
+      'Failed',
+    ].contains(o['status'])) {
       for (final pt in (o['parts'] as List? ?? const [])) {
         final sid = pt['id'];
         final pkg = pt['kg'];
@@ -2071,9 +2458,17 @@ J apply(J s, String action, J p) {
     'host': host,
     'ownerCompletedOrders': completedByOwner,
     'reservedBySupply': reservedBySupply,
-    'collectorAgreements': [for(final a in rows('offers')) if(a['agreement']==true && (a['owner']==uid || (a['parties'] as List).contains(uid))) a],
+    'freight': _jobs(rows('offers'), user),
+    'collectorAgreements': [
+      for (final a in rows('offers'))
+        if (a['agreement'] == true &&
+            (a['owner'] == uid || (a['parties'] as List).contains(uid)))
+          a,
+    ],
     'offers': [
-      for (final o in rows('offers').where((o)=>o['agreement']!=true))
+      for (final o in rows(
+        'offers',
+      ).where((o) => o['agreement'] != true && o['freight'] != true))
         if (o['seller'] == uid ||
             o['owner'] == uid ||
             o['buyerId'] == uid ||
@@ -2119,15 +2514,7 @@ J apply(J s, String action, J p) {
     ],
     'demands': [
       for (final J d in rows('demands').where((x) => x['kg'] > 0))
-        if (publicGeo(
-              d['geo'] as J?,
-              isHousehold: (d['sellerRole'] ?? '') == 'Household',
-              isOwner: d['owner'] == uid,
-            )
-            case final J g)
-          {...d, 'geo': g}
-        else
-          d,
+        _demandView(d, uid),
     ],
     'trips': rows('trips').where((x) => x['capacity'] > 0).toList(),
     'orders': rows('orders')

@@ -175,6 +175,7 @@ extension _Circularity on _ExchangeState {
     final recovery = orders
         .where(
           (o) =>
+              o['standalone'] != true &&
               mine(o) &&
               o['status'] == 'Delivered' &&
               o['recoveredAt'] == null &&
@@ -378,6 +379,38 @@ extension _Circularity on _ExchangeState {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           orderProgressSummary(o),
+          if (o['deliveryMethod'] != null) ...[
+            Text(
+              'Transport confirmed · ${_arrangement(o)}',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: context.accent,
+              ),
+            ),
+            Text(switch (o['status']) {
+              'Accepted' => 'Pickup pending',
+              'Collected' => 'Picked up · Delivery pending',
+              'Delivered' => 'Delivery confirmed',
+              _ => '${o['status']}',
+            }),
+            if (!isTransporter) ...[
+              for (final p in o['parts'])
+                Text(
+                  '${p['name']} · ${p['kg']} ${o['unit'] ?? 'kg'}${o['standalone'] == true ? '' : ' × ₹${p['price'] ?? 0}'}${p['freightShare'] == null || o['standalone'] == true ? '' : ' · ₹${p['freightShare']} freight'}',
+                ),
+              Text(
+                o['standalone'] == true
+                    ? _balance(o, 0)
+                    : 'Material total ₹${_materialValue(o)}\n${_balance(o, _materialValue(o))}',
+              ),
+            ] else
+              Text(
+                'Carrier only · ${_payerLabel(o['payer'])} pays ₹${o['cost']}',
+              ),
+            if ((o['km'] ?? 0) > 0)
+              Text('${o['km']} km · ${o['distanceSource'] ?? 'Estimated'}'),
+            const SizedBox(height: 10),
+          ],
           if (o['handoverSteps'] == null &&
               ['Accepted', 'Collected', 'Delivered'].contains(o['status']))
             Padding(
@@ -396,70 +429,77 @@ extension _Circularity on _ExchangeState {
                 semanticsLabel: 'Order progress: ${o['method'] ?? o['status']}',
               ),
             ),
-        if ((o['rejectedKg'] ?? 0) > 0) Text('${o['rejectedKg']} kg rejected'),
-        if (o['expiresAt'] != null &&
-            ['Accepted', 'Failed'].contains(o['status']))
-          Text('Reservation expires: ${localTime(o['expiresAt'])}'),
-        if (o['deadline'] != null)
-          Text('Deadline: ${localTime(o['deadline'])}'),
-        if (o['schedule'] != null) Text('Pickup: ${localTime(o['schedule'])}'),
-        ...handoff(o),
-        if (o['status'] == 'Delivered' &&
-            mine(o) &&
-            o['recoveredAt'] == null &&
-            o['method'] == null)
-          FilledButton(
-            onPressed: () => confirmRecovery(o),
-            child: const Text('Record recovery'),
-          ),
-        TextButton.icon(
-          icon: const Icon(Icons.directions_outlined),
-          label: const Text('Get Directions'),
-          onPressed: () {
-            final stops = <J>[
-              for (final p in (o['parts'] as List).cast<J>())
-                if (p['geo'] is J && p['geo']['lat'] is num)
-                  {
-                    'lat': p['geo']['lat'],
-                    'lng': p['geo']['lng'],
-                    'label': p['location'] ?? p['name'] ?? 'Pickup',
-                  },
-              if (o['destGeo'] is J && o['destGeo']['lat'] is num)
-                {
-                  'lat': o['destGeo']['lat'],
-                  'lng': o['destGeo']['lng'],
-                  'label': o['location'] ?? 'Delivery',
-                },
-            ];
-            if (stops.length >= 2) {
-              showRouteMapDialog(
-                title: 'Order #${o['id']} Route',
-                stops: stops,
-              );
-            } else {
-              showDirectionsMenu(o['destGeo'] as J?, o['location'] as String?);
-            }
-          },
-        ),
-        TextButton(
-          onPressed: () => showDialog<void>(
-            context: context,
-            builder: (ctx) => AlertDialog(
-              scrollable: true,
-              content: SizedBox(width: 440, child: passport(o)),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Close'),
-                ),
-              ],
+          if ((o['rejectedKg'] ?? 0) > 0)
+            Text('${o['rejectedKg']} kg rejected'),
+          if (o['expiresAt'] != null &&
+              ['Accepted', 'Failed'].contains(o['status']))
+            Text('Reservation expires: ${localTime(o['expiresAt'])}'),
+          if (o['deadline'] != null)
+            Text('Deadline: ${localTime(o['deadline'])}'),
+          if (o['schedule'] != null)
+            Text('Pickup: ${localTime(o['schedule'])}'),
+          ...handoff(o),
+          if (o['standalone'] != true &&
+              o['status'] == 'Delivered' &&
+              mine(o) &&
+              o['recoveredAt'] == null &&
+              o['method'] == null)
+            FilledButton(
+              onPressed: () => confirmRecovery(o),
+              child: const Text('Record recovery'),
             ),
+          TextButton.icon(
+            icon: const Icon(Icons.directions_outlined),
+            label: const Text('Get Directions'),
+            onPressed: () {
+              final stops = <J>[
+                for (final p in (o['parts'] as List).cast<J>())
+                  if (p['geo'] is J && p['geo']['lat'] is num)
+                    {
+                      'lat': p['geo']['lat'],
+                      'lng': p['geo']['lng'],
+                      'label': p['location'] ?? p['name'] ?? 'Pickup',
+                    },
+                if ((o['destGeo'] ?? o['geo']) is J &&
+                    (o['destGeo'] ?? o['geo'])['lat'] is num)
+                  {
+                    'lat': (o['destGeo'] ?? o['geo'])['lat'],
+                    'lng': (o['destGeo'] ?? o['geo'])['lng'],
+                    'label': o['location'] ?? 'Delivery',
+                  },
+              ];
+              if (stops.length >= 2) {
+                showRouteMapDialog(
+                  title: 'Order #${o['id']} Route',
+                  stops: stops,
+                );
+              } else {
+                showDirectionsMenu(
+                  (o['destGeo'] ?? o['geo']) as J?,
+                  o['location'] as String?,
+                );
+              }
+            },
           ),
-          child: const Text('View passport'),
-        ),
-      ],
-    ),
-  );
+          TextButton(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                scrollable: true,
+                content: SizedBox(width: 440, child: passport(o)),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Close'),
+                  ),
+                ],
+              ),
+            ),
+            child: const Text('View passport'),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget passport(J o) {
@@ -494,7 +534,9 @@ extension _Circularity on _ExchangeState {
         'at': o['recoveredAt'],
       });
     }
-    final receipts = (o['transfers'] as List? ?? const []).whereType<J>().toList();
+    final receipts = (o['transfers'] as List? ?? const [])
+        .whereType<J>()
+        .toList();
     final custody = switch (o['status']) {
       'Accepted' => 'With supplier(s) · awaiting pickup',
       'Collected' => 'In transit with ${o['trip'] ?? 'carrier'}',
@@ -533,7 +575,9 @@ extension _Circularity on _ExchangeState {
               ],
             ),
             const SizedBox(height: 4),
-            Text("${o['kg']} ${o['unit'] ?? 'kg'} ${o['material']} → ${o['location']}"),
+            Text(
+              "${o['kg']} ${o['unit'] ?? 'kg'} ${o['material']} → ${o['location']}",
+            ),
             Text("${o['trip']} · ₹${o['cost']} freight"),
             Text("Physical custody: $custody"),
             if (o['plannedMethod'] != null)

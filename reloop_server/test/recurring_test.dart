@@ -27,9 +27,28 @@ void main() {
         'price': 15,
         'quality': 'Clean',
       };
-      call('buyer', 'recurringSave', {...fields, 'direction': 'Require'});
+      final requirement = {...fields, 'direction': 'Require'};
+      expect(
+        () => call('buyer', 'recurringSave', requirement),
+        throwsFormatException,
+      );
+      call('buyer', 'recurringSave', {
+        ...requirement,
+        'deliveryMethod': 'ReLoop',
+        'budget': 200,
+        'volume': 500,
+      });
       call('seller', 'recurringSave', {...fields, 'direction': 'Generate'});
       final match = call('buyer', 'recurringView')['matches'].single;
+      expect(match['mine']['budget'], 200);
+      expect(match['mine']['volume'], 500);
+      expect(match['mine']['deliveryMethod'], 'ReLoop');
+      final revised = call('buyer', 'recurringSave', {
+        ...match['mine'],
+        'deliveryMethod': 'Seller delivery',
+      })['profiles'].single;
+      expect(revised.containsKey('budget'), false);
+      expect(revised['deliveryMethod'], 'Seller delivery');
       final terms = {'terms': 'Weekly at gate 2', 'collection': 'Buyer pickup'};
       final p = call('buyer', 'recurringPropose', {
         ...terms,

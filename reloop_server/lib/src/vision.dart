@@ -15,14 +15,20 @@ Future<int> _authImageUser(String token) async {
   return auth.first.first as int;
 }
 
-final _pendingChunks = <String, (int uid, DateTime expires, List<String?> chunks)>{};
+final _pendingChunks =
+    <String, (int uid, DateTime expires, List<String?> chunks)>{};
 
 Future<J> uploadImageChunk(J p) async {
   final uid = await _authImageUser(hash(text(p, 'token')));
   final uploadId = text(p, 'uploadId', max: 64);
   final index = p['index'];
   final total = p['total'];
-  if (index is! int || total is! int || total < 1 || total > 250 || index < 0 || index >= total) {
+  if (index is! int ||
+      total is! int ||
+      total < 1 ||
+      total > 250 ||
+      index < 0 ||
+      index >= total) {
     reject('Invalid upload chunk');
   }
   final data = text(p, 'data', max: 400000);
@@ -31,9 +37,14 @@ Future<J> uploadImageChunk(J p) async {
   final key = '$uid:$uploadId';
   final entry = _pendingChunks.putIfAbsent(
     key,
-    () => (uid, now.add(const Duration(minutes: 5)), List<String?>.filled(total, null)),
+    () => (
+      uid,
+      now.add(const Duration(minutes: 5)),
+      List<String?>.filled(total, null),
+    ),
   );
-  if (entry.$1 != uid || entry.$3.length != total) reject('Invalid upload session');
+  if (entry.$1 != uid || entry.$3.length != total)
+    reject('Invalid upload session');
   entry.$3[index] = data;
   return {'received': index + 1, 'total': total};
 }
@@ -66,7 +77,10 @@ Future<J> _persistDecodedPhoto(int uid, img.Image photo) async {
 
 Future<J> uploadImage(J p) async {
   final uid = await _authImageUser(hash(text(p, 'token')));
-  final photo = decodeUpload(text(p, 'image', max: 440000), p['mime'] as String?);
+  final photo = decodeUpload(
+    text(p, 'image', max: 440000),
+    p['mime'] as String?,
+  );
   return _persistDecodedPhoto(uid, photo);
 }
 
@@ -98,11 +112,7 @@ Future<J> scan(J p, String? localKey) async {
       if (rows.isEmpty) reject('Image not found');
       imagesB64.add(base64Encode(rows.first.first as List<int>));
     }
-    scanPayload = {
-      ...p,
-      'mime': 'image/jpeg',
-      'images': imagesB64,
-    };
+    scanPayload = {...p, 'mime': 'image/jpeg', 'images': imagesB64};
   }
   return scanPhoto(scanPayload, localKey);
 }
@@ -153,7 +163,10 @@ Future<J> scanPhoto(
   Duration attemptLimit = const Duration(seconds: 30),
 }) async {
   final rawImages = p['images'] is List
-      ? (p['images'] as List).whereType<String>().take(groqMaxImagesPerRequest).toList()
+      ? (p['images'] as List)
+            .whereType<String>()
+            .take(groqMaxImagesPerRequest)
+            .toList()
       : <String>[text(p, 'image', max: 440000)];
   if (rawImages.isEmpty) reject('Choose at least one photo.');
   final decodedPhotos = [
@@ -194,9 +207,7 @@ Future<J> scanPhoto(
                   for (final b64 in visionImages)
                     {
                       'type': 'image_url',
-                      'image_url': {
-                        'url': 'data:image/jpeg;base64,$b64',
-                      },
+                      'image_url': {'url': 'data:image/jpeg;base64,$b64'},
                     },
                 ],
               },

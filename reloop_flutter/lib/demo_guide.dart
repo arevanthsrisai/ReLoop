@@ -1,6 +1,20 @@
 part of 'main.dart';
 
 extension _DemoGuide on _ExchangeState {
+  static const _driverSteps = [
+    (
+      '1. Check your service area',
+      'Set vehicle capacity, supported materials, radius and availability in Profile.',
+    ),
+    (
+      '2. Quote for the route',
+      'Review all pickups and the destination. Quote one total fee, then approve once selected. Changes reset approval.',
+    ),
+    (
+      '3. Scan and track costs',
+      'Use Trips for pickup and delivery QR codes. Record expenses in Earnings after delivery.',
+    ),
+  ];
   static const _individualSteps = [
     (
       '1. List or scan materials with AI',
@@ -12,7 +26,7 @@ extension _DemoGuide on _ExchangeState {
     ),
     (
       '3. Negotiate & complete delivery',
-      'Send or accept purchase/selling proposals, agree on pickup or collector delivery, and confirm handover. Your Impact tab counts recovery only after completion.',
+      'Send or accept purchase/selling proposals, choose buyer pickup, supplier delivery or a ReLoop quote, and confirm handover. Your Impact tab counts recovery only after completion.',
     ),
   ];
 
@@ -42,7 +56,7 @@ extension _DemoGuide on _ExchangeState {
     ),
     (
       '3. Manage bulk supply, demand & orders',
-      'Post bulk demand requests or surplus supply, negotiate offers, coordinate collector pickups and track verified material recovery in Impact.',
+      'Post bulk demand requests or surplus supply, negotiate offers, approve transporter quotes and track verified material recovery in Impact.',
     ),
   ];
 
@@ -50,6 +64,11 @@ extension _DemoGuide on _ExchangeState {
 
   String pageHelp(String heading) => switch (heading) {
     'Supply' => 'List material to sell, donate or request pickup. A clear photo can fill in the details. Check the weight and price, then use My posts to find buyers.',
+    'Opportunities' when isTransporter =>
+      'Quote for compatible loads and approve the selected price.',
+    'Trips' when isTransporter =>
+      'Scan each pickup and then delivery. You never own the material.',
+    'Earnings' => 'Record costs on completed trips to see your net earnings.',
     'Demand' => 'Each request shows what a buyer needs. Compare the unit and price before proposing a sale. Use Map view to check the pickup area, or Request material to post your own need.',
     'Opportunities' => 'Compare estimated earnings with distance. Inspect a cluster and check each stop before requesting consent. Transportation pays a fee; aggregation means buying the stock first.',
     'Trips' =>
@@ -121,7 +140,9 @@ extension _DemoGuide on _ExchangeState {
   Widget demoWalkthroughBanner() {
     if (!showDemoGuide || _demoGuideDismissed) return const SizedBox.shrink();
     final role = '${user['role'] ?? 'Household'}';
-    final steps = role == 'Collector'
+    final steps = isTransporter
+        ? _driverSteps
+        : role == 'Collector'
         ? _collectorSteps
         : role == 'Industry'
         ? _industrySteps

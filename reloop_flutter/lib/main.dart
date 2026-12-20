@@ -26,6 +26,7 @@ part 'collector.dart';
 part 'recurring.dart';
 part 'location.dart';
 part 'profile.dart';
+part 'freight.dart';
 part 'demo_guide.dart';
 part 'listing_detail.dart';
 
@@ -229,6 +230,9 @@ class _ExchangeState extends State<Exchange> {
   final mappedTabs = <String>{};
   final mapSelections = <String, J?>{};
   J? regGeo;
+  final registrationForm = GlobalKey<FormState>();
+  J registrationFleet = _fleet({});
+  int collectorView = 0;
   bool register = false, busy = false, demo = false;
   J state = {};
   bool live = false;
@@ -243,7 +247,9 @@ class _ExchangeState extends State<Exchange> {
       demo && state['legacyPetPractice'] == true;
   bool get isIndividual => user['role'] == 'Household' && !legacyPetPractice;
   bool get isCollector => user['role'] == 'Collector' && !legacyPetPractice;
+  bool get isTransporter => user['role'] == 'Transporter';
   bool get buyer => [
+    'Collector',
     'Household',
     'Commercial',
     'Industry',
@@ -372,6 +378,12 @@ class _ExchangeState extends State<Exchange> {
         isCollector
             ? 'Pickup accepted. Open Trips for the handoff.'
             : 'Pickup accepted. Open Orders for the handoff.',
+      'requestTransport' =>
+        'Request sent. Review approvals under Transport agreements.',
+      'freightApprove' =>
+        'Approval recorded. Check the agreement or confirmed order.',
+      'freightQuote' => 'Quote sent.',
+      'recordExpense' => 'Expenses saved.',
       'accept' => 'Order booked. See Orders for pickup.',
       'pickup' => 'Pickup confirmed. The buyer can now confirm delivery.',
       'deliver' => 'Delivery confirmed. Record recovery in Orders.',
@@ -444,7 +456,8 @@ class _ExchangeState extends State<Exchange> {
       'Repairer',
       'Aggregator',
     ],
-    'Collector / Logistics': ['Collector', 'Transporter', 'Municipal'],
+    'Collector / Logistics': ['Collector', 'Municipal'],
+    'Transporter': ['Transporter'],
   };
   @override
   void initState() {
@@ -462,6 +475,9 @@ class _ExchangeState extends State<Exchange> {
     password.clear();
     name.clear();
     city.clear();
+    registrationFleet = _fleet({});
+    regGeo = null;
+    collectorView = 0;
     register = demo = live = visible = false;
     group = groups.keys.first;
     role = 'Household';
@@ -484,6 +500,14 @@ class _ExchangeState extends State<Exchange> {
       authError = '';
     });
     try {
+      if (register &&
+          token.isEmpty &&
+          role == 'Transporter' &&
+          registrationForm.currentState?.validate() != true) {
+        throw const FormatException(
+          'Complete your vehicle and service details.',
+        );
+      }
       final onboardIndustry = token.isEmpty && register && role == 'Industry';
       if (token.isEmpty) {
         final result = await send(register ? 'register' : 'login', {
@@ -493,6 +517,13 @@ class _ExchangeState extends State<Exchange> {
             'name': name.text.trim(),
             'role': role,
             'location': city.text.trim(),
+            if (role == 'Transporter') ...{
+              ...registrationFleet,
+              'rate': registrationFleet['rate'] ?? 0,
+            },
+            if (role == 'Industry')
+              'preferredTransport':
+                  registrationFleet['preferredTransport'] ?? 'Buyer pickup',
             'geo': ?regGeo,
           },
         });
@@ -533,7 +564,11 @@ class _ExchangeState extends State<Exchange> {
   void openRecurring() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => RecurringPage(uid: user['id'], send: send),
+        builder: (_) => RecurringPage(
+          uid: user['id'],
+          send: send,
+          preferredTransport: user['preferredTransport'],
+        ),
       ),
     );
   }
@@ -586,6 +621,16 @@ class _ExchangeState extends State<Exchange> {
                 role,
                 'Speciality',
                 (v) => setState(() => role = v),
+              ),
+            if (role == 'Transporter')
+              Form(
+                key: registrationForm,
+                child: _fleetFields(registrationFleet, register: true),
+              ),
+            if (role == 'Industry')
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: _preference(registrationFleet),
               ),
           ],
           TextField(
@@ -744,6 +789,9 @@ class _ExchangeState extends State<Exchange> {
     final loc = TextEditingController(
           text: cityDemo ? 'Hyderabad' : user['location'],
         ),
+        origin = TextEditingController(
+          text: cityDemo ? 'Hyderabad' : user['location'],
+        ),
         kg = TextEditingController(text: guided ? '5' : null),
         price = TextEditingController(text: guided ? '24' : null),
         km = TextEditingController(),
@@ -760,6 +808,9 @@ class _ExchangeState extends State<Exchange> {
         materialSource = TextEditingController();
     final details = GlobalKey<FormState>();
     final extra = <String, dynamic>{};
+    final deliveryTerms = _Terms({
+      'deliveryMethod': user['preferredTransport'],
+    });
     String mat = material == null ? 'Plastics' : categoryOf(material),
         msg = '',
         cadence = 'Once';
@@ -1409,6 +1460,7 @@ class _ExchangeState extends State<Exchange> {
                           : 'Buyer offer (₹/$sellingUnit)',
                       numeric: true,
                     ),
+                  if (trip) field(origin, 'From location'),
                   field(loc, trip ? 'Destination city' : 'City'),
                   if (!trip)
                     Padding(
@@ -1441,6 +1493,14 @@ class _ExchangeState extends State<Exchange> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          if (!trip)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 14),
+                              child: deliveryTerms.fields(
+                                demand: true,
+                                weighed: sellingUnit == 'kg',
+                              ),
+                            ),
                           _ScheduleField(trip ? 'Available from' : 'Deadline', (
                             v,
                           ) {
@@ -1665,7 +1725,8 @@ class _ExchangeState extends State<Exchange> {
                                   delivery.text.trim().isNotEmpty)
                                 delivery,
                             ].any((c) => (int.tryParse(c.text) ?? 0) <= 0) ||
-                            loc.text.trim().isEmpty) {
+                            loc.text.trim().isEmpty ||
+                            (trip && origin.text.trim().isEmpty)) {
                           refresh(
                             () =>
                                 msg = 'Enter positive whole numbers and a city',
@@ -1695,6 +1756,7 @@ class _ExchangeState extends State<Exchange> {
                           'material': guided && mat == 'Plastics' ? 'PET' : mat,
                           if (supply) 'quality': grade,
                           if (!supply && !trip) ...{
+                            ...deliveryTerms.payload(demand: true),
                             'minQuality': grade,
                             'recovery': plan,
                             'localOnly': localOnly,
@@ -1708,12 +1770,13 @@ class _ExchangeState extends State<Exchange> {
                             if (packaging.text.trim().isNotEmpty)
                               'packaging': packaging.text.trim(),
                             if (storageConditions.text.trim().isNotEmpty)
-                              'storageConditions': storageConditions.text.trim(),
+                              'storageConditions': storageConditions.text
+                                  .trim(),
                             if (moisture.text.trim().isNotEmpty)
                               'moisture': moisture.text.trim(),
                             if (handlingRequirements.text.trim().isNotEmpty)
-                              'handlingRequirements':
-                                  handlingRequirements.text.trim(),
+                              'handlingRequirements': handlingRequirements.text
+                                  .trim(),
                             if (materialSource.text.trim().isNotEmpty)
                               'materialSource': materialSource.text.trim(),
                             if (purpose == 'Sell' &&
@@ -1757,6 +1820,7 @@ class _ExchangeState extends State<Exchange> {
                               ? int.parse(price.text)
                               : 0,
                           'location': loc.text,
+                          if (trip) 'origin': origin.text.trim(),
                           'geo': ?itemGeo,
                           'km': int.tryParse(km.text),
                           'description': desc.text,
@@ -1793,9 +1857,14 @@ class _ExchangeState extends State<Exchange> {
                   as List)
               .any((x) => mine(x))) {
         setState(resetFilters);
+        if (isCollector && !trip) {
+          setState(() => collectorView = supply ? 1 : 2);
+        }
         shell.currentState?.select(
-          trip
-              ? (isCollector ? 1 : 2)
+          isCollector
+              ? (trip ? 1 : 0)
+              : trip
+              ? 2
               : supply
               ? 0
               : 1,
@@ -1840,6 +1909,8 @@ class _ExchangeState extends State<Exchange> {
     final fixture =
         demo && (d['round'] != null || d['name'] == 'DEMO • River Polymers');
     final canBook = bookable > 0 && (r['left'] == 0 || !fixture);
+    final modern = d['deliveryMethod'] != null;
+    final terms = _Terms(d);
     var cost = '${r['solo']}';
     final chosen = await showDialog<int>(
       context: context,
@@ -1873,6 +1944,7 @@ class _ExchangeState extends State<Exchange> {
                 ),
                 if ((r['explanation'] ?? '').contains('CO₂'))
                   const Text(carbonNote),
+                Text(_arrangement(d)),
                 const Divider(),
                 for (final x in r['parts'])
                   ListTile(
@@ -1893,7 +1965,26 @@ class _ExchangeState extends State<Exchange> {
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                if (canBook) ...[
+                if (canBook && modern) ...[
+                  Text('Material total: ₹$base'),
+                  if (mine(d)) ...[
+                    Form(
+                      key: pickup,
+                      child: terms.fields(
+                        value: base,
+                        weighed: (d['unit'] ?? 'kg') == 'kg',
+                      ),
+                    ),
+                    FilledButton(
+                      onPressed: () {
+                        if (pickup.currentState!.validate()) {
+                          Navigator.pop(ctx, 0);
+                        }
+                      },
+                      child: const Text('Request agreement'),
+                    ),
+                  ],
+                ] else if (canBook) ...[
                   Text(
                     "Separate pickups: ₹${r['solo']} estimated at ₹180 per pickup point. Lots at the same city hub share one stop.",
                   ),
@@ -2001,7 +2092,11 @@ class _ExchangeState extends State<Exchange> {
                                 runSpacing: 6,
                                 children: [
                                   for (final reason in (t['reasons'] as List))
-                                    statusPill(context, '$reason', accent: true),
+                                    statusPill(
+                                      context,
+                                      '$reason',
+                                      accent: true,
+                                    ),
                                 ],
                               ),
                             ],
@@ -2038,6 +2133,14 @@ class _ExchangeState extends State<Exchange> {
       ),
     );
     if (chosen != null) {
+      if (modern) {
+        await update('requestTransport', {
+          'demandId': d['id'],
+          'parts': r['parts'],
+          ...terms.payload(),
+        });
+        return;
+      }
       await update('accept', {
         'demandId': d['id'],
         'tripId': chosen,
@@ -2479,6 +2582,7 @@ class _ExchangeState extends State<Exchange> {
       [
         if (supply && MediaQuery.sizeOf(context).width >= 520)
           demoWalkthroughBanner(),
+        if (!trip && !isCollector) ...freightPanel(),
         if (supply) ...collectorAgreementCards(),
         if (supply) ...[
           if (cityDemo) collectionGuide(),
@@ -2743,6 +2847,15 @@ class _ExchangeState extends State<Exchange> {
                   }),
                 ),
               ),
+            if (supply && !isTransporter)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: OutlinedButton.icon(
+                  onPressed: () => requestTransportDialog(),
+                  icon: const Icon(Icons.local_shipping_outlined, size: 18),
+                  label: const Text('Request transport'),
+                ),
+              ),
           ],
         ),
         if (supply && filter != 'All')
@@ -2836,7 +2949,7 @@ class _ExchangeState extends State<Exchange> {
                         ? 'Pickup requested · Free'
                         : v['intent'] == 'Donate'
                         ? 'Free donation'
-                        : '₹${v['price']}/${v['unit'] ?? 'kg'}'}  ${v['description'] ?? ''}${listingGrade(v, supply)}\n${[if (v['listingTitle'] != null) v['material'], v['probableSubtype'], v['visibleCondition'], ...?(v['suggestedRecoveryMethods'] as List?)].whereType<String>().where((s) => s.isNotEmpty).join(' · ')}${logistics(v).isEmpty ? '' : '\n${logistics(v)}'}",
+                        : '₹${v['price']}/${v['unit'] ?? 'kg'}'}  ${v['description'] ?? ''}${listingGrade(v, supply)}${supply ? '' : '\n${_arrangement(v)}'}\n${[if (v['listingTitle'] != null) v['material'], v['probableSubtype'], v['visibleCondition'], ...?(v['suggestedRecoveryMethods'] as List?)].whereType<String>().where((s) => s.isNotEmpty).join(' · ')}${logistics(v).isEmpty ? '' : '\n${logistics(v)}'}",
                     image: v['image'],
                     badges: listingBadges(v, supply),
                     button: Wrap(
@@ -2868,6 +2981,17 @@ class _ExchangeState extends State<Exchange> {
                               );
                             }),
                             label: const Text('Find buyers'),
+                          ),
+                        if (supply &&
+                            mine(v) &&
+                            (v['kg'] as int? ?? 0) > 0 &&
+                            (v['unit'] ?? 'kg') == 'kg' &&
+                            v['hubId'] == null)
+                          OutlinedButton.icon(
+                            icon: const Icon(Icons.local_shipping_outlined),
+                            onPressed: () =>
+                                requestTransportDialog(initialSupply: v),
+                            label: const Text('Arrange transport'),
                           ),
                         if (supply &&
                             v['intent'] == 'Collect' &&
@@ -3183,12 +3307,21 @@ class _ExchangeState extends State<Exchange> {
     );
     return LoopShell(
       key: shell,
-      tabs: isIndividual
+      tabs: isTransporter
+          ? const ['Opportunities', 'Trips', 'Earnings', 'Profile']
+          : isIndividual
           ? const ['Supply', 'Demand', 'Impact']
           : isCollector
           ? const ['Opportunities', 'Trips', 'Impact']
           : LoopShell.defaultTabs,
-      icons: isIndividual
+      icons: isTransporter
+          ? const [
+              Icons.explore_outlined,
+              Icons.local_shipping_outlined,
+              Icons.account_balance_wallet_outlined,
+              Icons.person_outline,
+            ]
+          : isIndividual
           ? const [
               Icons.storefront,
               Icons.inventory_2_outlined,
@@ -3214,7 +3347,8 @@ class _ExchangeState extends State<Exchange> {
             }),
           ),
         if (cityDemo) modeAction('Exit demo', Icons.exit_to_app, toggleCity),
-        if (state['locked'] != true &&
+        if (!isTransporter &&
+            state['locked'] != true &&
             !judging &&
             !cityDemo &&
             (demo || state['locked'] != false || !publicMarket))
@@ -3295,9 +3429,9 @@ class _ExchangeState extends State<Exchange> {
               ),
             if (state['locked'] != true && !simulation)
               const PopupMenuItem(value: 'city', child: Text('Hyderabad demo')),
-            if (publicMarket && state['locked'] == false)
+            if (!isTransporter && publicMarket && state['locked'] == false)
               const PopupMenuItem(value: 'pet', child: Text('100 kg PET demo')),
-            if (state['locked'] != true)
+            if (!isTransporter && state['locked'] != true)
               const PopupMenuItem(
                 value: 'profile',
                 child: Text('Edit profile'),
@@ -3306,11 +3440,43 @@ class _ExchangeState extends State<Exchange> {
           ],
         ),
       ],
-      pages: isIndividual
+      pages: isTransporter
+          ? [
+              freightBoard(),
+              driverTrips(),
+              driverEarnings(),
+              profilePage(embedded: true),
+            ]
+          : isIndividual
           ? [supplyPage, demandPage, impactPage]
           : isCollector
           ? [
-              collectorOpportunitiesPage(),
+              Column(
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      for (final (i, label) in const [
+                        'Clusters',
+                        'Buy & sell',
+                        'Requests',
+                      ].indexed)
+                        ChoiceChip(
+                          label: Text(label),
+                          selected: collectorView == i,
+                          onSelected: (_) => setState(() => collectorView = i),
+                        ),
+                    ],
+                  ),
+                  Expanded(
+                    child: [
+                      collectorOpportunitiesPage(),
+                      supplyPage,
+                      demandPage,
+                    ][collectorView],
+                  ),
+                ],
+              ),
               collectorTripsPage(),
               collectorImpactPage(),
             ]
@@ -3328,6 +3494,7 @@ class _ExchangeState extends State<Exchange> {
                 'Orders',
                 'Show or scan a code at each handover. The buyer records recovery separately.',
                 [
+                  ...freightPanel(),
                   if (replay)
                     FilledButton.icon(
                       onPressed: () => transact('replay', {}),
@@ -3341,6 +3508,17 @@ class _ExchangeState extends State<Exchange> {
                       'Match suppliers under Demand or accept an offer.',
                     ),
                   ...orderList('Orders', orders.cast<J>()),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 8, bottom: 12),
+                      child: OutlinedButton.icon(
+                        onPressed: () => requestTransportDialog(),
+                        icon: const Icon(Icons.local_shipping_outlined),
+                        label: const Text('Request transport'),
+                      ),
+                    ),
+                  ),
                 ],
               ),
               impactPage,

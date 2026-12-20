@@ -117,22 +117,15 @@ String _fieldProvenance(J row, String key) {
 }
 
 String _categorySafetyNote(String category) => switch (category) {
-  'Waste Oils' =>
-    'Store in sealed, leak-proof containers away from heat and drains. Never mix with food-grade containers.',
-  'E-Waste' =>
-    'Keep dry and intact. Handle batteries, capacitors and broken screens carefully; avoid crushing.',
-  'Glass' =>
-    'Pack intact glass separately from broken shards. Label sharp edges clearly before pickup.',
-  'Metals' =>
-    'Bundle sharp offcuts or sheet edges securely. Keep dry to limit surface oxidation.',
-  'Floral Waste' || 'Agricultural Waste' =>
-    'Keep ventilated and separate from plastics or non-compostable contaminants.',
+  'Waste Oils' => 'Store in sealed, leak-proof containers away from heat and drains. Never mix with food-grade containers.',
+  'E-Waste' => 'Keep dry and intact. Handle batteries, capacitors and broken screens carefully; avoid crushing.',
+  'Glass' => 'Pack intact glass separately from broken shards. Label sharp edges clearly before pickup.',
+  'Metals' => 'Bundle sharp offcuts or sheet edges securely. Keep dry to limit surface oxidation.',
+  'Floral Waste' || 'Agricultural Waste' => 'Keep ventilated and separate from plastics or non-compostable contaminants.',
   'Construction Waste' =>
     'Separate inert rubble from treated wood, asbestos or hazardous coatings.',
-  'Plastics' =>
-    'Rinse and drain containers before storage. Never reuse chemical containers for food.',
-  _ =>
-    'Verify contamination and moisture before loading. Keep dry and clearly labelled for handover.',
+  'Plastics' => 'Rinse and drain containers before storage. Never reuse chemical containers for food.',
+  _ => 'Verify contamination and moisture before loading. Keep dry and clearly labelled for handover.',
 };
 
 extension _ListingDetail on _ExchangeState {
@@ -196,17 +189,19 @@ extension _ListingDetail on _ExchangeState {
         }
         final dKg = d['kg'] as int? ?? 0;
         final dPrice = d['price'] as int? ?? 0;
-        final minIdx = ['Any', ...qualities].indexOf(
-          (d['minQuality'] ?? 'Any').toString(),
-        );
+        final minIdx = [
+          'Any',
+          ...qualities,
+        ].indexOf((d['minQuality'] ?? 'Any').toString());
         if (dKg <= 0 || qIdx < minIdx - 1) continue;
         if (rowPrice > 0 && dPrice > 0 && rowPrice > dPrice) continue;
         return rowKg >= dKg ? 'Full demand match' : 'Partial demand match';
       }
     } else {
-      final minIdx = ['Any', ...qualities].indexOf(
-        (row['minQuality'] ?? 'Any').toString(),
-      );
+      final minIdx = [
+        'Any',
+        ...qualities,
+      ].indexOf((row['minQuality'] ?? 'Any').toString());
       for (final s in (state['supplies'] as List? ?? const [])) {
         if (s is! J || !mine(s)) continue;
         if ((s['unit'] ?? 'kg') != unit || categoryOf(s['material']) != cat) {
@@ -282,9 +277,7 @@ extension _ListingDetail on _ExchangeState {
       user['location']?.toString(),
       v['location']?.toString(),
     );
-    final stats = price > 0
-        ? marketPriceStats('${v['material']}', unit)
-        : null;
+    final stats = price > 0 ? marketPriceStats('${v['material']}', unit) : null;
     final matchLabel = userMatchIndicator(v, isSupply);
     final reserved = isSupply ? reservedQtyForSupply(v['id']) : 0;
     final completed = ownerCompletedCount(v['owner']);
@@ -308,7 +301,9 @@ extension _ListingDetail on _ExchangeState {
           icon: Icons.verified_outlined,
         ),
       );
-    } else if (!isSupply && v['minQuality'] != null && v['minQuality'] != 'Any') {
+    } else if (!isSupply &&
+        v['minQuality'] != null &&
+        v['minQuality'] != 'Any') {
       badges.add(
         statusPill(
           context,
@@ -369,11 +364,7 @@ extension _ListingDetail on _ExchangeState {
       );
     } else if (isSupply && (v['hub'] ?? '').toString().isNotEmpty) {
       badges.add(
-        statusPill(
-          context,
-          'Hub: ${v['hub']}',
-          icon: Icons.warehouse_outlined,
-        ),
+        statusPill(context, 'Hub: ${v['hub']}', icon: Icons.warehouse_outlined),
       );
     }
     if (reserved > 0) {
@@ -439,7 +430,9 @@ extension _ListingDetail on _ExchangeState {
               : canScan
               ? 'Scan supplier pickup QR code'
               : 'Waiting for pickup handover',
-          actor: leg['direct'] == true ? 'Supplier & Buyer' : 'Supplier & Carrier',
+          actor: leg['direct'] == true
+              ? 'Supplier & Buyer'
+              : 'Supplier & Carrier',
           done: false,
           blocked: false,
         );
@@ -632,9 +625,7 @@ extension _ListingDetail on _ExchangeState {
       context: context,
       builder: (ctx) => AlertDialog(
         scrollable: true,
-        title: Text(
-          '${v['listingTitle'] ?? v['material']} · $kg $unit',
-        ),
+        title: Text('${v['listingTitle'] ?? v['material']} · $kg $unit'),
         content: SizedBox(
           width: 540,
           child: Column(
@@ -704,7 +695,12 @@ extension _ListingDetail on _ExchangeState {
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  statusPill(context, cat, icon: Icons.category_outlined, accent: true),
+                  statusPill(
+                    context,
+                    cat,
+                    icon: Icons.category_outlined,
+                    accent: true,
+                  ),
                   if (v['material'] != null && v['material'] != cat)
                     statusPill(context, '${v['material']}'),
                   ...listingBadges(v, isSupply),
@@ -739,9 +735,7 @@ extension _ListingDetail on _ExchangeState {
                       ),
                       if (isSupply && price > 0)
                         Text(
-                          v['negotiable'] == false
-                              ? 'Pricing: Fixed price'
-                              : 'Pricing: Negotiable (offers & counteroffers supported)',
+                          v['negotiable'] == false ? 'Pricing: Fixed price' : 'Pricing: Negotiable (offers & counteroffers supported)',
                         ),
                       if (stats != null && price > 0)
                         Text(
@@ -839,12 +833,18 @@ extension _ListingDetail on _ExchangeState {
                                 ),
                                 TextSpan(
                                   text:
-                                      (v[key] ?? '').toString().trim().isNotEmpty
+                                      (v[key] ?? '')
+                                          .toString()
+                                          .trim()
+                                          .isNotEmpty
                                       ? '${v[key]}'
                                       : 'Unknown',
                                   style: TextStyle(
                                     color:
-                                        (v[key] ?? '').toString().trim().isNotEmpty
+                                        (v[key] ?? '')
+                                            .toString()
+                                            .trim()
+                                            .isNotEmpty
                                         ? null
                                         : context.subdued,
                                   ),

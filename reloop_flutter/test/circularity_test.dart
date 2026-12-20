@@ -343,7 +343,7 @@ void main() {
       await tapLabel(t, 'Sign in');
       for (var n = 0; n < 2; n++) {
         await tapLabel(t, 'New trip');
-        for (final i in [0, 1, 3]) {
+        for (final i in [0, 1, 4]) {
           await t.enterText(find.byType(TextField).at(i), '50');
         }
         await t.tap(find.text('Publish'));
@@ -519,10 +519,7 @@ void main() {
         findsOneWidget,
       );
       await tapLabel(t, 'Use ₹25/kg');
-      await t.enterText(
-        find.widgetWithText(TextField, 'Quantity (kg)'),
-        '10',
-      );
+      await t.enterText(find.widgetWithText(TextField, 'Quantity (kg)'), '10');
       await tapLabel(t, 'Publish');
       expect(find.textContaining('Matching buyers'), findsOneWidget);
       expect(find.textContaining('Deccan Works'), findsOneWidget);
@@ -632,10 +629,7 @@ void main() {
       );
 
       await tapLabel(t, 'Inspect & accept opportunity');
-      expect(
-        find.textContaining('Adjust supplier cluster'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('Adjust supplier cluster'), findsOneWidget);
       await tapLabel(t, 'Request agreement');
 
       await tapLabel(t, 'Impact');

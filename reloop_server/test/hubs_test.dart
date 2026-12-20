@@ -7,6 +7,7 @@ void main() {
   J call(String role, String action, [J data = const {}]) =>
       apply(s, action, {'token': role, ...data});
   const lot = {
+    'deliveryMethod': 'Buyer pickup',
     'material': 'HDPE',
     'location': 'Hyderabad',
     'price': 30,
@@ -72,6 +73,7 @@ void main() {
       final unread = call(a, 'snapshot')['unread'];
       expect(unread, greaterThan(0));
       expect(call(a, 'markRead')['unread'], 0);
+      s['demands'].single.remove('deliveryMethod'); // Legacy booking.
       final booking = call(b, 'accept', {
         ...ref,
         'parts': match['parts'],

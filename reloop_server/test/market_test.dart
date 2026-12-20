@@ -6,7 +6,15 @@ void main() {
   late J state;
   J act(String who, String action, [J args = const {}]) =>
       apply(state, action, {'token': who, ...args});
-  const lot = {'material': 'PET', 'location': 'Guntur', 'kg': 20, 'price': 24};
+  const lot = {
+    'material': 'PET',
+    'location': 'Guntur',
+    'kg': 20,
+    'price': 24,
+    'deliveryMethod': 'Buyer pickup',
+  };
+  // Exercise old bookings against a pre-freight demand without changing the RPC.
+  void legacyDemand() => state['demands'].single.remove('deliveryMethod');
   setUp(() {
     state = initial();
     for (final role in [
@@ -40,6 +48,7 @@ void main() {
       final ref = {
         'demandId': act(buyer, 'demand', lot)['demands'].single['id'],
       };
+      legacyDemand();
       final parts = act(buyer, 'match', ref)['parts'];
       expect(parts.single['id'], id);
       final booking = {...ref, 'parts': parts, 'tripId': -1, 'pickupCost': 20};
@@ -62,6 +71,7 @@ void main() {
       act(h, 'supply', lot);
       expect(act(c, 'snapshot', {'practiceGroup': -305})['supplies'], isEmpty);
       final d = act(b, 'demand', lot)['demands'].single;
+      legacyDemand();
       final ref = {'demandId': d['id']};
       final match = act(b, 'match', ref);
       final o = act(b, 'accept', {
@@ -111,7 +121,7 @@ void main() {
     expect(act(h, 'renew', ref)['supplies'].length, 2);
     expect(() => act(h, 'renew', ref), throwsFormatException);
     expect(act(h, 'close', {...ref, 'kind': 'supplies'})['supplies'].length, 1);
-    expect(() => act(c, 'demand', lot), throwsFormatException);
+    expect(act(c, 'demand', lot)['demands'].single['buyerRole'], c);
     expect(() => act(h, 'trip', lot), throwsFormatException);
   });
   test('partial lot, seller delivery, role checks, impact exactly once', () {
@@ -119,6 +129,7 @@ void main() {
     final d = {
       'demandId': act(b, 'demand', {...lot, 'kg': 12})['demands'].single['id'],
     };
+    legacyDemand();
     final m = act(b, 'match', d);
     expect(m['options'].length, 2);
     final booking = {...d, 'parts': m['parts'], 'tripId': -2};
@@ -128,7 +139,7 @@ void main() {
     expect(() => act(b, 'accept', booking), throwsFormatException);
     final ref = {'orderId': out['orders'].single['id']};
     expect(() => act(c, 'pickup', ref), throwsFormatException);
-    handover(act,b,h,ref['orderId']);
+    handover(act, b, h, ref['orderId']);
     expect(() => act(b, 'deliver', ref), throwsFormatException);
     expect(act(r, 'snapshot')['communityKg'], 12);
     expect(act(r, 'snapshot')['orders'], isEmpty);
@@ -163,6 +174,7 @@ void main() {
         'price': 32,
       })['demands'].single['id'],
     };
+    legacyDemand();
     final preview = act(b, 'match', d);
     act(h, 'edit', {'id': x['id'], 'price': 25, 'kg': 20});
     final request = {
@@ -229,6 +241,7 @@ void main() {
 
       // Buyer posts demand; another supply exists -> priceGuide becomes sufficient
       final d = runAs(buyer, 'demand', {
+        'deliveryMethod': 'Buyer pickup',
         'material': 'Plastics',
         'kg': 30,
         'price': 28,
@@ -258,8 +271,8 @@ void main() {
       expect(matches.single['buyerName'], 'Deccan Works');
       expect(matches.single['bookableKg'], 20);
       expect(matches.single['matchType'], 'Full');
-      expect(matches.single['transportKnown'], false);
-      expect(matches.single['netEarnings'], isNull);
+      expect(matches.single['transportKnown'], true);
+      expect(matches.single['netEarnings'], 560);
       expect(matches.single['distanceKm'], greaterThan(0));
 
       // Individual sends selling proposal -> Buyer counters -> Individual accepts
@@ -289,7 +302,7 @@ void main() {
       expect(agreed['personal']['salesEarnings'], 0);
 
       // Complete pickup, delivery, and recovery using secure handoff codes
-      handover(runAs,ind,buyer,ord['id']);
+      handover(runAs, ind, buyer, ord['id']);
       final beforeRecover = runAs(ind, 'snapshot');
       expect(beforeRecover['personal']['completedSales'], 1);
       expect(beforeRecover['personal']['salesEarnings'], 500);
@@ -355,6 +368,8 @@ void main() {
 
       // Industry needs 100 kg Paper & Cardboard at ₹18/kg
       final dem = runAs(ind, 'demand', {
+        'deliveryMethod': 'ReLoop',
+        'volume': 600,
         'material': 'Paper & Cardboard',
         'kg': 100,
         'price': 18,
@@ -400,13 +415,22 @@ void main() {
       });
       expect(accepted['orders'], isEmpty);
       final a = accepted['collectorAgreements'].single['id'];
-      expect(runAs(hh, 'collectorDecision', {'id':a, 'decision':'approve'})['orders'], isEmpty);
-      final ord1 = runAs(ind, 'collectorDecision', {'id':a,'decision':'approve'})['orders'].single;
+      expect(
+        runAs(hh, 'collectorDecision', {
+          'id': a,
+          'decision': 'approve',
+        })['orders'],
+        isEmpty,
+      );
+      final ord1 = runAs(ind, 'collectorDecision', {
+        'id': a,
+        'decision': 'approve',
+      })['orders'].single;
       expect(ord1['kg'], 55);
       expect(ord1['collectorModel'], 'aggregation');
 
-      handover(runAs,hh,col,ord1['id']);
-      handover(runAs,ind,col,ord1['id']);
+      handover(runAs, hh, col, ord1['id']);
+      handover(runAs, ind, col, ord1['id']);
 
       // Second opportunity for remaining 45 kg shows recurring partner!
       final oppRes2 = runAs(col, 'collectorOpportunities');
@@ -428,10 +452,13 @@ void main() {
         ],
       });
       final b = accepted2['collectorAgreements'].last['id'];
-      runAs(ind, 'collectorDecision', {'id':b,'decision':'approve'});
-      final ord2 = runAs(hh, 'collectorDecision', {'id':b,'decision':'approve'})['orders'].last;
-      handover(runAs,hh,col,ord2['id']);
-      final done=handover(runAs,ind,col,ord2['id']);
+      runAs(ind, 'collectorDecision', {'id': b, 'decision': 'approve'});
+      final ord2 = runAs(hh, 'collectorDecision', {
+        'id': b,
+        'decision': 'approve',
+      })['orders'].last;
+      handover(runAs, hh, col, ord2['id']);
+      final done = handover(runAs, ind, col, ord2['id']);
 
       final colSnap = runAs(col, 'snapshot');
       expect(colSnap['collector']['completedCollections'], 2);
@@ -516,6 +543,7 @@ void main() {
         'price': 28,
         'location': 'Balanagar, Hyderabad',
         'minQuality': 'Sorted',
+        'deliveryMethod': 'Buyer pickup',
       });
       final demandId = (dem['demands'] as List).last['id'];
       final buyers = act(h, 'matchBuyers', {'supplyId': created['id']});
@@ -528,17 +556,21 @@ void main() {
       expect(firstOpt['reasons'], isA<List>());
       expect((firstOpt['reasons'] as List), isNotEmpty);
 
-      final booked = act(b, 'accept', {
+      final req = act(b, 'requestTransport', {
         'demandId': demandId,
-        'tripId': -1,
-        'pickupCost': 100,
-        'expectedKg': 20,
         'parts': m['parts'],
+        'deliveryMethod': 'Buyer pickup',
       });
-      expect(
-        (booked['reservedBySupply'] as Map)['${created['id']}'],
-        20,
-      );
+      final job = (req['freight'] as List).last as Map;
+      act(b, 'freightApprove', {
+        'jobId': job['id'],
+        'revision': job['revision'],
+      });
+      final booked = act(h, 'freightApprove', {
+        'jobId': job['id'],
+        'revision': job['revision'],
+      });
+      expect((booked['reservedBySupply'] as Map)['${created['id']}'], 20);
       final orderId = (booked['orders'] as List).last['id'];
       handover(act, h, b, orderId);
       final after = act(h, 'snapshot');

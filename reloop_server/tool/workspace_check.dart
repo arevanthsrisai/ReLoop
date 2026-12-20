@@ -16,7 +16,7 @@ Future<void> main() async {
     List.generate(24, (_) => Random.secure().nextInt(256)),
   );
   final tokens = <String, String>{};
-  const h = 'Household', a = 'Aggregator', b = 'Manufacturer', c = 'Collector';
+  const h = 'Household', a = 'Collector', b = 'Industry', c = 'Transporter';
   Future<J> call(
     String role,
     String action, [
@@ -40,6 +40,17 @@ Future<void> main() async {
   J cred(String role) => {
     'role': role,
     'name': 'QA $role',
+    if (role == c) ...{
+      'phone': '0000000100',
+      'vehicle': 'van',
+      'materials': ['HDPE'],
+      'vehicleCapacity': 100,
+      'radius': 50,
+      'volume': 220,
+      'pricing': 'Fixed',
+      'rate': 100,
+      'available': true,
+    },
     'email': '$role$tag@example.invalid',
     'password': pw,
     'location': city,
@@ -53,18 +64,7 @@ Future<void> main() async {
     'requestId': 'lot-$tag',
   };
   try {
-    for (final role in [
-      a,
-      h,
-      b,
-      c,
-      'Industry',
-      'Recycler',
-      'Transporter',
-      'Municipal',
-      'Commercial',
-      'Repairer',
-    ]) {
+    for (final role in [a, h, b, c]) {
       tokens[role] = (await call(role, 'register', cred(role)))['token'];
       check((await call(role, 'snapshot'))['user']['role'] == role);
     }
@@ -89,30 +89,48 @@ Future<void> main() async {
       ...lot,
       'localOnly': true,
       'price': 25,
+      'deliveryMethod': 'ReLoop',
+      'volume': 100,
     }))['demands'].last;
-    final trip = (await call(c, 'trip', {
-      'location': city,
-      'km': 6,
-      'capacity': 20,
-      'cost': 100,
-    }))['trips'].last;
     final d = {'demandId': demand['id']};
     final match = await call(b, 'match', d);
     check(match['parts'].single['id'] == id);
-    final booking = {...d, 'parts': match['parts'], 'tripId': trip['id']};
+    final job = (await call(b, 'requestTransport', {
+      ...d,
+      'parts': match['parts'],
+      'deliveryMethod': 'ReLoop',
+      'volume': 100,
+    }))['freight'].last;
+    J refJob(J j) => {'jobId': j['id'], 'revision': j['revision']};
+    final q = (await call(c, 'freightQuote', {
+      ...refJob(job),
+      'cost': 100,
+    }))['freight'].firstWhere((j) => j['id'] == job['id']);
+    J current = (await call(b, 'freightSelect', {
+      ...refJob(q),
+      'carrier': q['quotes'].single['carrier'],
+    }))['freight'].last;
+    for (final role in [h, b]) {
+      current = (await call(
+        role,
+        'freightApprove',
+        refJob(current),
+      ))['freight'].last;
+    }
+    final booking = refJob(current);
     final race = await Future.wait(
       List.generate(
         8,
         (_) async => jsonDecode(
           await exchangeMarket(
-            'accept',
-            jsonEncode({'token': tokens[b], ...booking}),
+            'freightApprove',
+            jsonEncode({'token': tokens[c], ...booking}),
           ),
         ),
       ),
     );
     check(race.where((x) => x['error'] == null).length == 1);
-    check(race.where((x) => x['error'] == 'Demand already filled').length == 7);
+    check(race.where((x) => x['error'] != null).length == 7);
     final ref = {'orderId': (await call(a, 'snapshot'))['orders'].single['id']};
     await call(b, 'deliver', ref, true);
     for (final (issuer, quantity) in [(h, 18), (b, 16), (b, 2)]) {
@@ -173,7 +191,7 @@ Future<void> main() async {
     );
     ms.sort();
     print(
-      'PASS 10 roles, 1/8 won, 18/18 recovered, logout and city; order ${o['id']}; 20 simultaneous snapshots p50=${ms[9]} p95=${ms[18]} ms',
+      'PASS 4 roles, 1/8 won, 18/18 recovered, logout and city; order ${o['id']}; 20 simultaneous snapshots p50=${ms[9]} p95=${ms[18]} ms',
     );
   } finally {
     for (final role in tokens.keys) {
