@@ -318,12 +318,14 @@ void main() {
       await tapLabel(t, 'Offer transport');
       await fill(t, 'Capacity (kg)', '50');
       await fill(t, 'Transport quote (₹)', '100');
+      await fill(t, 'From location', 'Madhapur');
       await fill(t, 'Estimated detour (km)', '5');
       await fill(t, 'Available from', future);
       await fill(t, 'Fuel price (₹/L)', '95');
       await fill(t, 'Efficiency (km/L)', '10');
       await fill(t, 'Overhead (₹)', '0');
       await tapLabel(t, 'Publish');
+      expect(calls.last.$2['origin'], 'Madhapur');
       expect(calls.last.$2['availableAt'], stamp);
       expect(calls.last.$2['fuelPrice'], 95);
       expect(calls.last.$2['efficiency'], 10);

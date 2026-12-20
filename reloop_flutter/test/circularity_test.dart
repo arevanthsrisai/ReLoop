@@ -343,7 +343,7 @@ void main() {
       await tapLabel(t, 'Sign in');
       for (var n = 0; n < 2; n++) {
         await tapLabel(t, 'New trip');
-        for (final i in [0, 1, 3]) {
+        for (final i in [0, 1, 4]) {
           await t.enterText(find.byType(TextField).at(i), '50');
         }
         await t.tap(find.text('Publish'));

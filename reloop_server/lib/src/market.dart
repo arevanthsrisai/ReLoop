@@ -1581,6 +1581,9 @@ J apply(J s, String action, J p) {
   }
   if (action == 'trip') {
     require('Transporter');
+    final origin = optText(p, 'origin', max: 100);
+    final tripGeo = parseGeo(p['geo']);
+    final originGeo = parseGeo(p['originGeo']);
     add('trips', {
       'capacity': amount(p, 'capacity'),
       'fuelPrice': _cost(p, 'fuelPrice', 95, low: 1, high: 500),
@@ -1590,7 +1593,10 @@ J apply(J s, String action, J p) {
         'availableAt': _future(p, 'availableAt', now),
       'cost': amount(p, 'cost'),
       'km': amount(p, 'km'),
+      'origin': origin.isNotEmpty ? origin : (user['location'] ?? ''),
       'location': text(p, 'location'),
+      if (tripGeo != null) 'geo': tripGeo,
+      if (originGeo != null) 'originGeo': originGeo,
     });
   }
   if (action == 'combine') {

@@ -743,6 +743,9 @@ class _ExchangeState extends State<Exchange> {
     final loc = TextEditingController(
           text: cityDemo ? 'Hyderabad' : user['location'],
         ),
+        origin = TextEditingController(
+          text: cityDemo ? 'Hyderabad' : user['location'],
+        ),
         kg = TextEditingController(text: guided ? '5' : null),
         price = TextEditingController(text: guided ? '24' : null),
         km = TextEditingController(),
@@ -1400,6 +1403,7 @@ class _ExchangeState extends State<Exchange> {
                           : 'Buyer offer (₹/$sellingUnit)',
                       numeric: true,
                     ),
+                  if (trip) field(origin, 'From location'),
                   field(loc, trip ? 'Destination city' : 'City'),
                   if (!trip)
                     Padding(
@@ -1610,7 +1614,8 @@ class _ExchangeState extends State<Exchange> {
                                   delivery.text.trim().isNotEmpty)
                                 delivery,
                             ].any((c) => (int.tryParse(c.text) ?? 0) <= 0) ||
-                            loc.text.trim().isEmpty) {
+                            loc.text.trim().isEmpty ||
+                            (trip && origin.text.trim().isEmpty)) {
                           refresh(
                             () =>
                                 msg = 'Enter positive whole numbers and a city',
@@ -1660,6 +1665,7 @@ class _ExchangeState extends State<Exchange> {
                               ? int.parse(price.text)
                               : 0,
                           'location': loc.text,
+                          if (trip) 'origin': origin.text.trim(),
                           'geo': ?itemGeo,
                           'km': int.tryParse(km.text),
                           'description': desc.text,
