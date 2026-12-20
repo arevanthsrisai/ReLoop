@@ -671,4 +671,60 @@ void main() {
       expect(find.textContaining('Demo Guide ('), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'Listing detail dialog distinguishes AI-detected, supplier-confirmed and unknown specs',
+    (t) async {
+      await launch(t, 1280, (a, d) async {
+        if (a == 'login') return {'token': 'test'};
+        return {
+          ...snapshot('Industry'),
+          'ownerCompletedOrders': {'2': 3},
+          'reservedBySupply': {'101': 5},
+          'supplies': [
+            {
+              'id': 101,
+              'owner': 2,
+              'name': 'Green Homes',
+              'sellerRole': 'Household',
+              'material': 'Plastics',
+              'listingTitle': 'Sorted PET bottles',
+              'kg': 25,
+              'originalKg': 30,
+              'price': 24,
+              'unit': 'kg',
+              'quality': 'Sorted',
+              'location': 'Kukatpally, Hyderabad',
+              'probableSubtype': 'PET',
+              'visibleCondition': 'Clean, labels intact',
+              'packaging': 'Tied sacks',
+              'negotiable': true,
+              'aiFields': ['probableSubtype'],
+              'confirmedFields': ['quality', 'packaging', 'visibleCondition'],
+            },
+          ],
+        };
+      });
+      await tapLabel(t, 'Sign in');
+      await t.scrollUntilVisible(
+        find.text('Details'),
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const PageStorageKey('Supply')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(find.text('5 kg reserved'), findsOneWidget);
+      expect(find.text('3 completed orders'), findsOneWidget);
+      await tapLabel(t, 'Details');
+      expect(find.text('AI-detected'), findsWidgets);
+      expect(find.text('Supplier-confirmed'), findsWidgets);
+      expect(find.text('Unknown'), findsWidgets);
+      expect(find.textContaining('Tied sacks'), findsOneWidget);
+      expect(find.text('3 completed orders'), findsWidgets);
+      await tapLabel(t, 'Close');
+    },
+  );
 }

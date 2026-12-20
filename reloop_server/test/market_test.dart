@@ -478,4 +478,71 @@ void main() {
       expect((cleared['user'] as Map).containsKey('avatar'), isFalse);
     },
   );
+
+  test(
+    'rich material provenance, reserved stock, completed counts and match reasons',
+    () {
+      final future = DateTime.now()
+          .toUtc()
+          .add(const Duration(days: 5))
+          .toIso8601String();
+      final sup = act(h, 'supply', {
+        'material': 'Plastics',
+        'kg': 30,
+        'price': 22,
+        'location': 'Kukatpally, Hyderabad',
+        'quality': 'Sorted',
+        'listingTitle': 'Clean HDPE drums',
+        'probableSubtype': 'HDPE',
+        'visibleCondition': 'Rinsed and dry',
+        'packaging': 'Stacked on pallet',
+        'storageConditions': 'Covered shed',
+        'handlingRequirements': 'Wear gloves',
+        'materialSource': 'Household utility',
+        'negotiable': true,
+        'availableUntil': future,
+        'aiFields': ['probableSubtype'],
+        'confirmedFields': ['quality', 'packaging', 'visibleCondition'],
+      });
+      final created = sup['createdSupply'] as Map;
+      expect(created['createdAt'], isNotNull);
+      expect(created['packaging'], 'Stacked on pallet');
+      expect(created['aiFields'], ['probableSubtype']);
+      expect(created['confirmedFields'], contains('packaging'));
+
+      final dem = act(b, 'demand', {
+        'material': 'Plastics',
+        'kg': 20,
+        'price': 28,
+        'location': 'Balanagar, Hyderabad',
+        'minQuality': 'Sorted',
+      });
+      final demandId = (dem['demands'] as List).last['id'];
+      final buyers = act(h, 'matchBuyers', {'supplyId': created['id']});
+      final firstBuyer = (buyers['buyers'] as List).first as Map;
+      expect(firstBuyer['reasons'], isA<List>());
+      expect((firstBuyer['reasons'] as List), isNotEmpty);
+
+      final m = act(b, 'match', {'demandId': demandId});
+      final firstOpt = (m['options'] as List).first as Map;
+      expect(firstOpt['reasons'], isA<List>());
+      expect((firstOpt['reasons'] as List), isNotEmpty);
+
+      final booked = act(b, 'accept', {
+        'demandId': demandId,
+        'tripId': -1,
+        'pickupCost': 100,
+        'expectedKg': 20,
+        'parts': m['parts'],
+      });
+      expect(
+        (booked['reservedBySupply'] as Map)['${created['id']}'],
+        20,
+      );
+      final orderId = (booked['orders'] as List).last['id'];
+      handover(act, h, b, orderId);
+      final after = act(h, 'snapshot');
+      expect((after['ownerCompletedOrders'] as Map)['1'], 1);
+    },
+  );
 }

@@ -27,6 +27,7 @@ part 'recurring.dart';
 part 'location.dart';
 part 'profile.dart';
 part 'demo_guide.dart';
+part 'listing_detail.dart';
 
 const qualities = ['Mixed', 'Sorted', 'Ready'];
 const methods = [
@@ -752,12 +753,20 @@ class _ExchangeState extends State<Exchange> {
         condition = TextEditingController(),
         recovery = TextEditingController();
     final hub = TextEditingController(), delivery = TextEditingController();
+    final packaging = TextEditingController(),
+        storageConditions = TextEditingController(),
+        moisture = TextEditingController(),
+        handlingRequirements = TextEditingController(),
+        materialSource = TextEditingController();
     final details = GlobalKey<FormState>();
     final extra = <String, dynamic>{};
     String mat = material == null ? 'Plastics' : categoryOf(material),
         msg = '',
         cadence = 'Once';
-    bool scanning = false, localOnly = false, categoryEdited = false;
+    bool scanning = false,
+        localOnly = false,
+        categoryEdited = false,
+        negotiable = true;
     final scanQueue = <J>[];
     final observationInputs = <String, TextEditingController>{};
     final aiFields = {
@@ -1502,13 +1511,59 @@ class _ExchangeState extends State<Exchange> {
 
                         field(subtype, 'Probable subtype'),
                         field(condition, 'Visible condition'),
+                        field(materialSource, 'Material source (optional)'),
+                        field(packaging, 'Packaging (optional)'),
+                        field(
+                          storageConditions,
+                          'Storage conditions (optional)',
+                        ),
+                        if ([
+                          'Floral Waste',
+                          'Agricultural Waste',
+                          'Waste Oils',
+                          'Paper & Cardboard',
+                          'Wood Waste',
+                          'Textiles',
+                        ].contains(mat))
+                          field(moisture, 'Moisture level (optional)'),
+                        field(
+                          handlingRequirements,
+                          'Handling & safety notes (optional)',
+                        ),
+                        if (purpose == 'Sell')
+                          SwitchListTile.adaptive(
+                            contentPadding: EdgeInsets.zero,
+                            value: negotiable,
+                            onChanged: (v) => refresh(() => negotiable = v),
+                            title: const Text('Price negotiable'),
+                            subtitle: const Text(
+                              'Allow buyers to send offers and counteroffers.',
+                            ),
+                          ),
+                        _ScheduleField(
+                          'Available until',
+                          (v) {
+                            if (v != null) extra['availableUntil'] = v;
+                          },
+                          optional: true,
+                          onChanged: (v) {
+                            if (v == null) {
+                              extra.remove('availableUntil');
+                            } else {
+                              extra['availableUntil'] = v;
+                            }
+                          },
+                        ),
                         const Text(
                           'Prefer safe reuse first, then repair. Separate damaged materials for a suitable recycler. Never reuse contaminated packaging for food.',
                         ),
                         field(recovery, 'Recovery methods (separate with ;)'),
                         field(desc, 'Description'),
                         for (final e in observationInputs.entries)
-                          field(e.value, 'Suggested ${e.key} (unverified)'),
+                          field(
+                            e.value,
+                            '${_specLabels[e.key] ?? e.key} (${suggested[e.key] == e.value.text ? 'AI-detected' : 'Supplier-confirmed'})',
+                          ),
                       ],
                     ),
                   ],
@@ -1647,11 +1702,53 @@ class _ExchangeState extends State<Exchange> {
                           if (supply) ...{
                             'intent': purpose,
                             'cadence': cadence,
+                            if (purpose == 'Sell') 'negotiable': negotiable,
                             if (hub.text.trim().isNotEmpty)
                               'hub': hub.text.trim(),
+                            if (packaging.text.trim().isNotEmpty)
+                              'packaging': packaging.text.trim(),
+                            if (storageConditions.text.trim().isNotEmpty)
+                              'storageConditions': storageConditions.text.trim(),
+                            if (moisture.text.trim().isNotEmpty)
+                              'moisture': moisture.text.trim(),
+                            if (handlingRequirements.text.trim().isNotEmpty)
+                              'handlingRequirements':
+                                  handlingRequirements.text.trim(),
+                            if (materialSource.text.trim().isNotEmpty)
+                              'materialSource': materialSource.text.trim(),
                             if (purpose == 'Sell' &&
                                 delivery.text.trim().isNotEmpty)
                               'deliveryCost': int.parse(delivery.text),
+                            'aiFields': [
+                              for (final e in suggested.entries)
+                                if ((aiFields[e.key] ??
+                                            observationInputs[e.key])
+                                        ?.text
+                                        .trim() ==
+                                    e.value.trim())
+                                  e.key,
+                            ],
+                            'confirmedFields': [
+                              'quality',
+                              if (packaging.text.trim().isNotEmpty) 'packaging',
+                              if (storageConditions.text.trim().isNotEmpty)
+                                'storageConditions',
+                              if (moisture.text.trim().isNotEmpty) 'moisture',
+                              if (handlingRequirements.text.trim().isNotEmpty)
+                                'handlingRequirements',
+                              if (materialSource.text.trim().isNotEmpty)
+                                'materialSource',
+                              for (final e in aiFields.entries)
+                                if (e.value.text.trim().isNotEmpty &&
+                                    e.value.text.trim() !=
+                                        (suggested[e.key] ?? '').trim())
+                                  e.key,
+                              for (final e in observationInputs.entries)
+                                if (e.value.text.trim().isNotEmpty &&
+                                    e.value.text.trim() !=
+                                        (suggested[e.key] ?? '').trim())
+                                  e.key,
+                            ],
                           },
                           if (!trip) 'unit': sellingUnit,
                           'image': ?uploadedImage,
@@ -1757,7 +1854,19 @@ class _ExchangeState extends State<Exchange> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                title('${d['kg'] - r['left']} ${d['unit'] ?? 'kg'} matched'),
+                Row(
+                  children: [
+                    Expanded(
+                      child: title(
+                        '${d['kg'] - r['left']} ${d['unit'] ?? 'kg'} matched',
+                      ),
+                    ),
+                    demoTip(
+                      'Matching & Transport Ranking',
+                      'ReLoop matches compatible materials by recovery suitability, quality grade, location and price, then compares direct pickup, seller delivery and available carrier routes.',
+                    ),
+                  ],
+                ),
                 Text(
                   r['explanation'] ??
                       'Same material, within budget • lowest price first',
@@ -1884,6 +1993,18 @@ class _ExchangeState extends State<Exchange> {
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
+                            if (t['reasons'] is List &&
+                                (t['reasons'] as List).isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final reason in (t['reasons'] as List))
+                                    statusPill(context, '$reason', accent: true),
+                                ],
+                              ),
+                            ],
                             landed(context, t, base, cost),
                             if (mine(d))
                               FilledButton(
@@ -2119,6 +2240,7 @@ class _ExchangeState extends State<Exchange> {
     Widget? button,
     String? image,
     IconData icon = Icons.recycling,
+    List<Widget> badges = const [],
   }) {
     final thumbUrl = lotImageUrl(image, thumb: true);
     final fullUrl = lotImageUrl(image, thumb: false);
@@ -2240,6 +2362,10 @@ class _ExchangeState extends State<Exchange> {
                   detail.trim(),
                   style: TextStyle(height: 1.5, color: context.subdued),
                 ),
+                if (badges.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Wrap(spacing: 6, runSpacing: 6, children: badges),
+                ],
                 if (button != null) ...[const Divider(height: 26), button],
               ],
             ),
@@ -2712,9 +2838,16 @@ class _ExchangeState extends State<Exchange> {
                         ? 'Free donation'
                         : '₹${v['price']}/${v['unit'] ?? 'kg'}'}  ${v['description'] ?? ''}${listingGrade(v, supply)}\n${[if (v['listingTitle'] != null) v['material'], v['probableSubtype'], v['visibleCondition'], ...?(v['suggestedRecoveryMethods'] as List?)].whereType<String>().where((s) => s.isNotEmpty).join(' · ')}${logistics(v).isEmpty ? '' : '\n${logistics(v)}'}",
                     image: v['image'],
+                    badges: listingBadges(v, supply),
                     button: Wrap(
                       spacing: 8,
                       children: [
+                        TextButton.icon(
+                          icon: const Icon(Icons.info_outline),
+                          label: const Text('Details'),
+                          onPressed: () =>
+                              showListingDetailDialog(v, isSupply: supply),
+                        ),
                         cityButton(v),
                         if (mine(v) &&
                             v['round'] == null &&

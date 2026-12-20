@@ -1017,6 +1017,15 @@ J apply(J s, String action, J p) {
           'price': _lotPrice(p, x['intent'] ?? 'Sell'),
           'kg': kg,
           'originalKg': kg,
+          if (p['negotiable'] is bool) 'negotiable': p['negotiable'],
+          for (final k in [
+            'description',
+            'visibleCondition',
+            'probableSubtype',
+            ...supplierDetailFields,
+          ])
+            if (p[k] is String && (p[k] as String).trim().isNotEmpty)
+              k: text(p, k, max: k == 'description' ? 240 : 180),
         });
         if (p['removeImage'] == true) {
           x.remove('image');
@@ -1031,7 +1040,17 @@ J apply(J s, String action, J p) {
   List<J> matchBuyersForSupply(J x) {
     final xCat = _categoryOf(x['material']);
     final xKg = x['kg'] as int;
+    final xPrice = x['price'] as int? ?? 0;
+    final sellerRole = (x['sellerRole'] ?? 'Household').toString();
     final trips = rows('trips').where((t) => (t['capacity'] as int? ?? 0) > 0).toList();
+    final priorWithBuyer = <int, int>{};
+    for (final J o in rows('orders')) {
+      if (o['status'] == 'Delivered' &&
+          (o['parts'] as List).any((pt) => pt['owner'] == x['owner'])) {
+        final b = o['owner'] as int;
+        priorWithBuyer[b] = (priorWithBuyer[b] ?? 0) + 1;
+      }
+    }
     final matches = <J>[];
     for (final J d in rows('demands')) {
       final dKg = d['kg'] as int? ?? 0;
@@ -1065,11 +1084,45 @@ J apply(J s, String action, J p) {
       final int grossValue = bookable * offeredPrice;
       final int? netEarnings =
           transportCost != null ? grossValue - transportCost : null;
+      final buyerRole = (d['sellerRole'] ?? 'Industry').toString();
+      final priorCount = priorWithBuyer[d['owner']] ?? 0;
+      final bulk = _unit(x) == 'kg' && bookable >= 100;
+      final stakeholderFit = buyerRole == 'Industry' || buyerRole == 'Recycler' || buyerRole == 'Manufacturer'
+          ? (bulk || sellerRole != 'Household')
+          : (sellerRole == 'Household' && !bulk && (buyerRole == 'Collector' || buyerRole == 'Household'));
+      final reasons = <String>[
+        d['material'] == x['material']
+            ? 'Exact material match (${d['material']})'
+            : 'Category match ($xCat)',
+        bookable == xKg
+            ? 'Full lot fit ($bookable of $xKg ${_unit(x)})'
+            : 'Partial fit ($bookable of $dKg ${_unit(d)} needed)',
+        if (dist != null)
+          dist <= 10 ? 'Nearby (${dist} km)' : '${dist} km away'
+        else if (_near(x, d))
+          'Same city (${d['location']})',
+        if (xPrice > 0 && offeredPrice > xPrice)
+          '₹${offeredPrice - xPrice}/${_unit(d)} above your ask'
+        else if (xPrice > 0 && offeredPrice == xPrice)
+          'Matches your asking price',
+        if (x['deliveryCost'] is int)
+          'Seller delivery (₹${x['deliveryCost']})'
+        else if (bestTrip != null)
+          'Collector route available (${bestTrip['name']} · ₹${bestTrip['cost']})'
+        else
+          'Buyer pickup or transport quote needed',
+        if (priorCount > 0)
+          'Recurring buyer ($priorCount completed ${priorCount == 1 ? 'order' : 'orders'})',
+        if (stakeholderFit)
+          buyerRole == 'Collector'
+              ? 'Preferred local collector fit'
+              : 'Preferred industrial buyer fit',
+      ];
       matches.add({
         'demandId': d['id'],
         'buyerId': d['owner'],
         'buyerName': d['name'],
-        'buyerRole': d['sellerRole'] ?? 'Industry',
+        'buyerRole': buyerRole,
         'location': d['location'],
         'material': d['material'],
         'unit':_unit(d),
@@ -1093,15 +1146,24 @@ J apply(J s, String action, J p) {
         if (bestTrip != null) 'tripId': bestTrip['id'],
         'netEarnings': netEarnings,
         'exactMaterial': d['material'] == x['material'],
+        'priorOrders': priorCount,
+        'stakeholderFit': stakeholderFit,
+        'reasons': reasons,
         'isDemo': d['demo'] == true || d['catalog'] != null,
       });
     }
     matches.sort((a, b) {
+      final pa = (a['priorOrders'] as int? ?? 0) > 0 ? 0 : 1;
+      final pb = (b['priorOrders'] as int? ?? 0) > 0 ? 0 : 1;
+      if (pa != pb) return pa.compareTo(pb);
       final na = a['netEarnings'] as int?;
       final nb = b['netEarnings'] as int?;
       if (na != null && nb != null && na != nb) return nb.compareTo(na);
       if (na != null && nb == null) return -1;
       if (na == null && nb != null) return 1;
+      final sa = a['stakeholderFit'] == true ? 0 : 1;
+      final sb = b['stakeholderFit'] == true ? 0 : 1;
+      if (sa != sb) return sa.compareTo(sb);
       final ga = a['grossValue'] as int;
       final gb = b['grossValue'] as int;
       if (ga != gb) return gb.compareTo(ga);
@@ -1329,6 +1391,21 @@ J apply(J s, String action, J p) {
         if (!expensesKnown) 'Collection & fuel expenses unknown (add a trip rate card)',
       ];
       final priorCount = deliveredWithBuyer[d['owner']] ?? 0;
+      final oppReasons = <String>[
+        if (priorCount > 0)
+          'Recurring partner ($priorCount completed ${priorCount == 1 ? 'delivery' : 'deliveries'})',
+        fulfillmentPct == 100
+            ? 'Full demand coverage ($combinedKg ${_unit(d)})'
+            : '$fulfillmentPct% demand coverage ($combinedKg of $dKg ${_unit(d)})',
+        if (estDist != null)
+          '${estDist <= 10 ? 'Nearby cluster' : 'Route distance'}: $estDist km across ${ordered.length} ${ordered.length == 1 ? 'stop' : 'stops'}'
+        else
+          '${ordered.length} matching ${ordered.length == 1 ? 'supplier' : 'suppliers'}',
+        if (aggNetEarnings != null && aggNetEarnings > 0)
+          'Est. net ₹$aggNetEarnings (₹$grossSpread spread)'
+        else if (grossSpread > 0)
+          'Gross spread ₹$grossSpread',
+      ];
 
       opportunities.add({
         'demandId': d['id'],
@@ -1366,6 +1443,7 @@ J apply(J s, String action, J p) {
         'transportationNetEarnings': transportNetEarnings,
         'viable': grossSpread > 0 && (!expensesKnown || aggNetEarnings! > 0),
         'shortfalls': shortfalls,
+        'reasons': oppReasons,
         'priorDeliveries': priorCount,
         'isRecurringPartner': priorCount > 0,
         'tripId': activeTrip?['id'],
@@ -1544,6 +1622,7 @@ J apply(J s, String action, J p) {
     if (p['localOnly'] != null && p['localOnly'] is! bool)
       reject('Check local requirement');
     final created = add(action == 'supply' ? 'supplies' : 'demands', {
+      'createdAt': now.toIso8601String(),
       'kg': amount(p, 'kg'),
       'unit':_unit(p),
       'material': material(p),
@@ -1563,6 +1642,8 @@ J apply(J s, String action, J p) {
         'quality': _choice(p, 'quality', _grades.sublist(1), 'Mixed'),
         'cadence': cadence,
         if (cadence != 'Once') 'nextDue': due(cadence),
+        if (p['availableUntil'] != null)
+          'availableUntil': _future(p, 'availableUntil', now),
         if (p['hub'] != null && p['hub'] != '') 'hub': text(p, 'hub'),
         if (p['deliveryCost'] != null)
           'deliveryCost': _cost(
@@ -1799,6 +1880,23 @@ J apply(J s, String action, J p) {
       _quote(t, weight, landedBase);
       t['landedCost'] = landedBase + cost;
       t['budgetDelta'] = budget - landedBase - cost;
+      final delta = t['budgetDelta'] as int;
+      t['reasons'] = <String>[
+        if (t['id'] == -1) ...[
+          'Direct buyer pickup',
+          'No third-party carrier fee',
+        ] else if (t['id'] == -2) ...[
+          'Direct seller delivery',
+          '₹$cost flat delivery fee',
+        ] else ...[
+          '${t['km']} km detour',
+          if (solo - cost > 0) '₹${solo - cost} below separate pickup estimate',
+          if (t['utilization'] != null) '${t['utilization']}% capacity used',
+          if ((completed[owner] ?? 0) > 0)
+            '${completed[owner]} completed ${(completed[owner] ?? 0) == 1 ? 'delivery' : 'deliveries'}',
+        ],
+        if (delta >= 0) '₹$delta under budget' else '₹${delta.abs()} over budget',
+      ];
     }
     if (action == 'match')
       return {
@@ -1935,6 +2033,30 @@ J apply(J s, String action, J p) {
     for (final J x in rows('supplies'))
       x['intent'] == null ? {...x, 'intent': 'Sell'} : x,
   ];
+  final completedByOwner = <String, int>{};
+  final reservedBySupply = <String, int>{};
+  for (final J o in rows('orders')) {
+    if (o['status'] == 'Delivered') {
+      final b = o['owner'];
+      if (b is int) {
+        completedByOwner['$b'] = (completedByOwner['$b'] ?? 0) + 1;
+      }
+      for (final pt in (o['parts'] as List? ?? const [])) {
+        final sOwner = pt['owner'];
+        if (sOwner is int) {
+          completedByOwner['$sOwner'] = (completedByOwner['$sOwner'] ?? 0) + 1;
+        }
+      }
+    } else if (const ['Accepted', 'Collected', 'Failed'].contains(o['status'])) {
+      for (final pt in (o['parts'] as List? ?? const [])) {
+        final sid = pt['id'];
+        final pkg = pt['kg'];
+        if (sid is int && sid > 0 && pkg is int && pkg > 0) {
+          reservedBySupply['$sid'] = (reservedBySupply['$sid'] ?? 0) + pkg;
+        }
+      }
+    }
+  }
   return {
     'hubs': hubs,
     if (receipt != null) 'confirmedTransfer': receipt,
@@ -1947,6 +2069,8 @@ J apply(J s, String action, J p) {
     'judging': judging,
     'locked': locked,
     'host': host,
+    'ownerCompletedOrders': completedByOwner,
+    'reservedBySupply': reservedBySupply,
     'collectorAgreements': [for(final a in rows('offers')) if(a['agreement']==true && (a['owner']==uid || (a['parties'] as List).contains(uid))) a],
     'offers': [
       for (final o in rows('offers').where((o)=>o['agreement']!=true))

@@ -407,8 +407,18 @@ extension _Workflows on _ExchangeState {
             });
           return AlertDialog(
             scrollable: true,
-            title: Text(
-              'Matching buyers · ${supply['listingTitle'] ?? supply['material']} (${supply['kg']} ${supply['unit'] ?? 'kg'})',
+            title: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Matching buyers · ${supply['listingTitle'] ?? supply['material']} (${supply['kg']} ${supply['unit'] ?? 'kg'})',
+                  ),
+                ),
+                demoTip(
+                  'Buyer Recommendations',
+                  'Buyers are ranked by recurring history, estimated net earnings after transport, stakeholder fit, distance and quantity compatibility.',
+                ),
+              ],
             ),
             content: SizedBox(
               width: 520,
@@ -488,6 +498,22 @@ extension _Workflows on _ExchangeState {
                                   color: context.accent,
                                 ),
                               ),
+                              if (b['reasons'] is List &&
+                                  (b['reasons'] as List).isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final reason in (b['reasons'] as List))
+                                      statusPill(
+                                        context,
+                                        '$reason',
+                                        accent: true,
+                                      ),
+                                  ],
+                                ),
+                              ],
                               const SizedBox(height: 8),
                               FilledButton(
                                 onPressed: () {
@@ -552,6 +578,17 @@ extension _Workflows on _ExchangeState {
     ].contains(o['status']);
     final canRespond = activeStatus && awaiting == user['id'];
     final total = o['totalValue'] ?? ((o['kg'] as int) * (o['price'] as int));
+    final linkedSupply = o['supplyId'] != null
+        ? ((state['supplies'] as List?) ?? const [])
+              .whereType<J>()
+              .where((s) => s['id'] == o['supplyId'])
+              .firstOrNull
+        : null;
+    final nextLabel = !activeStatus
+        ? '${o['status']}'
+        : canRespond
+        ? 'Action needed: Your response'
+        : 'Waiting for ${awaiting == (o['buyerId'] ?? o['owner']) ? 'buyer' : 'seller'}';
     return tile(
       "${isSellProposal ? 'Sale proposal' : 'Purchase proposal'} · ${o['title'] ?? o['material']} · ₹${o['price']}/${o['unit'] ?? 'kg'}",
       [
@@ -559,10 +596,22 @@ extension _Workflows on _ExchangeState {
           'Buyer: ${o['buyer'] ?? o['buyerName'] ?? o['name'] ?? 'buyer'}'
         else
           'Seller: ${o['sellerName'] ?? 'seller'}',
-        "${o['kg']} ${o['unit'] ?? 'kg'} · Total ₹$total · ${o['status']}",
+        "${o['kg']} ${o['unit'] ?? 'kg'} · Material total ₹$total · ${o['status']}",
         "${o['deliveryMethod'] ?? 'Buyer pickup'} · ₹${o['cost'] ?? '—'} transport",
       ].join('\n'),
+      image: linkedSupply?['image'] as String?,
       icon: Icons.handshake_outlined,
+      badges: [
+        statusPill(
+          context,
+          nextLabel,
+          icon: canRespond
+              ? Icons.notifications_active_outlined
+              : Icons.schedule,
+          accent: canRespond,
+          caution: o['status'] == 'Declined' || o['status'] == 'Expired',
+        ),
+      ],
       button: canRespond
           ? Wrap(
               spacing: 8,

@@ -15,11 +15,13 @@ class _ScheduleField extends StatefulWidget {
     this.onSaved, {
     this.optional = false,
     this.deadline,
+    this.onChanged,
   });
   final String label;
   final bool optional;
   final DateTime? deadline;
   final ValueChanged<String?> onSaved;
+  final ValueChanged<String?>? onChanged;
   @override
   State<_ScheduleField> createState() => _ScheduleFieldState();
 }
@@ -60,6 +62,10 @@ class _ScheduleFieldState extends State<_ScheduleField> {
       time.hour,
       time.minute,
     ).toString().substring(0, 16);
+    final parsed = DateTime.tryParse(input.text);
+    if (parsed != null && parsed.isAfter(DateTime.now())) {
+      widget.onChanged?.call(parsed.toUtc().toIso8601String());
+    }
   }
 
   @override
@@ -67,6 +73,19 @@ class _ScheduleFieldState extends State<_ScheduleField> {
     padding: const EdgeInsets.symmetric(vertical: 10),
     child: TextFormField(
       controller: input,
+      onChanged: (raw) {
+        final s = raw.trim();
+        if (s.isEmpty) {
+          widget.onChanged?.call(null);
+          return;
+        }
+        final date = DateTime.tryParse(s);
+        if (date != null &&
+            date.toString().substring(0, 16) == s &&
+            date.isAfter(DateTime.now())) {
+          widget.onChanged?.call(date.toUtc().toIso8601String());
+        }
+      },
       decoration: InputDecoration(
         labelText: widget.label,
         helperText:

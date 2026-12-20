@@ -221,6 +221,11 @@ extension _Location on _ExchangeState {
     onMakeOffer: (r) => transact('bid', r),
     onProposeSale: (r) => transact('proposeSale', r),
     onMatchDemand: (r) => match(r),
+    onShowDetails: (r) => showListingDetailDialog(r, isSupply: isSupply),
+    onSwitchToList: () => updateState(() {
+      mappedTabs.remove(isSupply ? 'supplies' : 'demands');
+      mapSelections.remove(isSupply ? 'supplies' : 'demands');
+    }),
     canPropose: (r) => cityDemo || !mine(r),
   );
 
@@ -646,6 +651,8 @@ class _MarketplaceMapView extends StatefulWidget {
     required this.onMakeOffer,
     required this.onProposeSale,
     required this.onMatchDemand,
+    required this.onShowDetails,
+    required this.onSwitchToList,
     required this.canPropose,
   });
   final List<J> rows;
@@ -665,6 +672,8 @@ class _MarketplaceMapView extends StatefulWidget {
   final ValueChanged<J> onMakeOffer;
   final ValueChanged<J> onProposeSale;
   final ValueChanged<J> onMatchDemand;
+  final ValueChanged<J> onShowDetails;
+  final VoidCallback onSwitchToList;
   final bool Function(J) canPropose;
 
   @override
@@ -721,12 +730,16 @@ class _MarketplaceMapViewState extends State<_MarketplaceMapView> {
     );
     if (mappable.isEmpty) _viewport = null;
     if (mappable.isEmpty) {
-      return const Card(
+      return Card(
         child: ListTile(
-          leading: Icon(Icons.location_off_outlined),
-          title: Text('No mapped posts'),
-          subtitle: Text(
+          leading: const Icon(Icons.location_off_outlined),
+          title: const Text('No mapped posts'),
+          subtitle: const Text(
             'Switch to List view to see posts without a location pin, or reset your filters.',
+          ),
+          trailing: TextButton(
+            onPressed: widget.onSwitchToList,
+            child: const Text('List view'),
           ),
         ),
       );
@@ -951,6 +964,11 @@ class _MarketplaceMapViewState extends State<_MarketplaceMapView> {
                           spacing: 8,
                           runSpacing: 6,
                           children: [
+                            TextButton.icon(
+                              icon: const Icon(Icons.info_outline),
+                              label: const Text('Details'),
+                              onPressed: () => widget.onShowDetails(sel),
+                            ),
                             TextButton.icon(
                               icon: const Icon(Icons.directions_outlined),
                               label: const Text('Get Directions'),

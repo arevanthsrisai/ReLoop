@@ -90,9 +90,19 @@ extension _Transfers on _ExchangeState {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                '${leg['direct'] == true ? 'Direct ' : ''}${leg['stage']} · ${leg['remaining']} $unit remaining',
-                style: Theme.of(context).textTheme.titleMedium,
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${leg['direct'] == true ? 'Direct ' : ''}${leg['stage']} · ${leg['remaining']} $unit remaining',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  demoTip(
+                    'QR Handover Verification',
+                    'The party handing over material generates a single-use QR or 8-character code for the exact quantity transferred. The receiving party scans or enters it to verify custody.',
+                  ),
+                ],
               ),
               Text('${leg['from']} → ${leg['to']}'),
               const SizedBox(height: 8),

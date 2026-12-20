@@ -162,7 +162,7 @@ class _RecurringPageState extends State<RecurringPage> {
         if (error.isNotEmpty) Text(error),
         const Text('Which materials do you regularly require or generate?'),
         const Text(
-          'These preferences do not publish stock, reserve inventory or create orders.',
+          'These preferences do not publish stock, reserve inventory or create orders. Use them to discover compatible recurring partners and agree on ongoing collection terms.',
         ),
         Wrap(
           children: [

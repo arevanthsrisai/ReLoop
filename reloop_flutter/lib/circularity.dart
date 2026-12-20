@@ -358,36 +358,44 @@ extension _Circularity on _ExchangeState {
     }
   }
 
-  Widget orderCard(J o) => tile(
-    "#${o['id']} · ${o['status']}",
-    "${o['material']} · ${o['kg']} kg → ${o['location']}\n${o['trip']} · ₹${o['cost']}${o['score'] == null ? '' : ' · ${o['score']}/100'}\n${(o['parts'] as List).map((p) => "${p['name']}: ${p['kg']} kg${(p['hub'] ?? '') == '' ? '' : ' at ${p['hub']}'}").join(' • ')}${o['method'] != null
-        ? o['method'] == 'Dispose'
-              ? '\nDisposed'
-              : '\nRecovered · ${o['method']}'
-        : o['plannedMethod'] == null
-        ? ''
-        : '\nPlanned · ${o['plannedMethod']}'}",
-    icon: Icons.receipt_long_outlined,
-    button: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (o['handoverSteps']==null && ['Accepted', 'Collected', 'Delivered'].contains(o['status']))
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: LinearProgressIndicator(
-              minHeight: 6,
-              borderRadius: BorderRadius.circular(4),
-              backgroundColor: context.soft,
-              value: o['method'] != null
-                  ? 1
-                  : o['status'] == 'Delivered'
-                  ? 0.75
-                  : o['status'] == 'Collected'
-                  ? 0.5
-                  : 0.25,
-              semanticsLabel: 'Order progress: ${o['method'] ?? o['status']}',
+  Widget orderCard(J o) {
+    final matValue = (o['parts'] as List).fold<int>(
+      0,
+      (sum, p) => sum + ((p['kg'] as int? ?? 0) * (p['price'] as int? ?? 0)),
+    );
+    final unit = o['unit'] ?? 'kg';
+    return tile(
+      "#${o['id']} · ${o['status']}",
+      "${o['material']} · ${o['kg']} $unit → ${o['location']}\n${o['trip']} · ₹${o['cost']} freight${matValue > 0 ? ' · ₹$matValue material' : ''}${o['score'] == null ? '' : ' · ${o['score']}/100'}\n${(o['parts'] as List).map((p) => "${p['name']}: ${p['kg']} $unit${(p['hub'] ?? '') == '' ? '' : ' at ${p['hub']}'}").join(' • ')}${o['method'] != null
+          ? o['method'] == 'Dispose'
+                ? '\nDisposed'
+                : '\nRecovered · ${o['method']}'
+          : o['plannedMethod'] == null
+          ? ''
+          : '\nPlanned · ${o['plannedMethod']}'}",
+      icon: Icons.receipt_long_outlined,
+      button: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          orderProgressSummary(o),
+          if (o['handoverSteps'] == null &&
+              ['Accepted', 'Collected', 'Delivered'].contains(o['status']))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: LinearProgressIndicator(
+                minHeight: 6,
+                borderRadius: BorderRadius.circular(4),
+                backgroundColor: context.soft,
+                value: o['method'] != null
+                    ? 1
+                    : o['status'] == 'Delivered'
+                    ? 0.75
+                    : o['status'] == 'Collected'
+                    ? 0.5
+                    : 0.25,
+                semanticsLabel: 'Order progress: ${o['method'] ?? o['status']}',
+              ),
             ),
-          ),
         if ((o['rejectedKg'] ?? 0) > 0) Text('${o['rejectedKg']} kg rejected'),
         if (o['expiresAt'] != null &&
             ['Accepted', 'Failed'].contains(o['status']))
@@ -452,6 +460,7 @@ extension _Circularity on _ExchangeState {
       ],
     ),
   );
+  }
 
   Widget passport(J o) {
     final events = (o['events'] as List? ?? []).whereType<J>().toList();
@@ -485,6 +494,15 @@ extension _Circularity on _ExchangeState {
         'at': o['recoveredAt'],
       });
     }
+    final receipts = (o['transfers'] as List? ?? const []).whereType<J>().toList();
+    final custody = switch (o['status']) {
+      'Accepted' => 'With supplier(s) · awaiting pickup',
+      'Collected' => 'In transit with ${o['trip'] ?? 'carrier'}',
+      'Delivered' => 'With buyer (${o['name'] ?? o['location']})',
+      'Failed' => 'With supplier(s) · pickup failed',
+      'Cancelled' || 'Expired' => 'Released back to supplier(s)',
+      _ => '${o['status']}',
+    };
     return Card(
       margin: const EdgeInsets.only(bottom: 14),
       child: Padding(
@@ -492,24 +510,48 @@ extension _Circularity on _ExchangeState {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              "Material passport #${o['id']}",
-              style: TextStyle(
-                color: context.accent,
-                fontWeight: FontWeight.bold,
-                fontSize: 18,
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    "Material passport #${o['id']}",
+                    style: TextStyle(
+                      color: context.accent,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 18,
+                    ),
+                  ),
+                ),
+                statusPill(
+                  context,
+                  o['method'] != null
+                      ? (disposed ? 'Outcome: Disposed' : 'Outcome: Recovered')
+                      : '${o['status']}',
+                  accent: o['method'] != null && !disposed,
+                  caution: disposed || o['status'] == 'Rejected',
+                ),
+              ],
             ),
-            Text("${o['kg']} kg ${o['material']} → ${o['location']}"),
+            const SizedBox(height: 4),
+            Text("${o['kg']} ${o['unit'] ?? 'kg'} ${o['material']} → ${o['location']}"),
             Text("${o['trip']} · ₹${o['cost']} freight"),
+            Text("Physical custody: $custody"),
             if (o['plannedMethod'] != null)
               Text("Planned: ${o['plannedMethod']}"),
             const Divider(height: 24),
+            Text(
+              'Origin & supplier lots',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: context.accent,
+              ),
+            ),
+            const SizedBox(height: 6),
             for (final p in o['parts'])
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Text(
-                  "${p['name']} · ${p['kg']} kg${(p['hub'] ?? '') == '' ? '' : ' · ${p['hub']}'}${partInfo(p)}",
+                  "${p['name']} (${p['location'] ?? o['location']}) · ${p['kg']} ${o['unit'] ?? 'kg'}${(p['hub'] ?? '') == '' ? '' : ' · ${p['hub']}'}${partInfo(p)}",
                 ),
               ),
             if ((o['rejectedKg'] ?? 0) > 0)
@@ -520,6 +562,23 @@ extension _Circularity on _ExchangeState {
               'rejectionReason',
             ])
               if (o[key] != null) Text('Reason: ${o[key]}'),
+            if (receipts.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Verified QR handovers (${receipts.length})',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: context.accent,
+                ),
+              ),
+              const SizedBox(height: 4),
+              for (final r in receipts)
+                Text(
+                  '• ${r['quantity']} ${r['unit'] ?? 'kg'} · ${r['from']} → ${r['to']} (${localTime(r['at'])})',
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+              const SizedBox(height: 8),
+            ],
             for (final event in events)
               timelineStep(
                 disposed && event['type'] == 'Recovered'

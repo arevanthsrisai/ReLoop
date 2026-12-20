@@ -568,6 +568,18 @@ extension _Collector on _ExchangeState {
                       },
                     ),
                   ],
+                  if (opp['reasons'] is List &&
+                      (opp['reasons'] as List).isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final reason in (opp['reasons'] as List))
+                          statusPill(context, '$reason', accent: true),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   Text(
                     'Supplier payments: ₹${opp['totalSupplierPayments']} · Expected industry payment: ₹${opp['expectedIndustryPayment']}',

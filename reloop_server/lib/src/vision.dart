@@ -235,6 +235,14 @@ Future<J> scanPhoto(
   }
 }
 
+const supplierDetailFields = [
+  'packaging',
+  'storageConditions',
+  'moisture',
+  'handlingRequirements',
+  'materialSource',
+];
+
 final scans = <String, DateTime>{};
 J listingDetails(J p) {
   final methods = p['suggestedRecoveryMethods'] ?? [];
@@ -242,13 +250,30 @@ J listingDetails(J p) {
       methods.length > 6 ||
       methods.any((m) => m is! String || m.length > 180))
     reject('Check recovery methods');
+  List<String>? fieldList(String key) {
+    final raw = p[key];
+    if (raw == null) return null;
+    if (raw is! List ||
+        raw.length > 25 ||
+        raw.any((e) => e is! String || e.trim().isEmpty || e.length > 40)) {
+      reject('Check $key');
+    }
+    return raw.cast<String>().map((e) => e.trim()).toSet().toList();
+  }
+
+  final aiFields = fieldList('aiFields');
+  final confirmedFields = fieldList('confirmedFields');
   return {
     for (final k in ['listingTitle'])
       if (p[k] != null && p[k].toString().trim().isNotEmpty)
         k: text(p, k, max: 180),
     'suggestedRecoveryMethods': methods,
-    for (final k in observationFields)
+    for (final k in [...observationFields, ...supplierDetailFields])
       if (p[k] is String && p[k].trim().isNotEmpty) k: text(p, k, max: 180),
+    if (p['negotiable'] is bool) 'negotiable': p['negotiable'],
+    if (aiFields != null && aiFields.isNotEmpty) 'aiFields': aiFields,
+    if (confirmedFields != null && confirmedFields.isNotEmpty)
+      'confirmedFields': confirmedFields,
   };
 }
 
