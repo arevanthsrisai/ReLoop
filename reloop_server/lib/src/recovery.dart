@@ -63,6 +63,7 @@ const _areaCoords = <String, (double, double)>{
   }
   return null;
 }
+
 String _route(J lot) {
   final kind = lot['material'];
   if (['Reusable', 'Wood', 'Textiles'].contains(kind))
@@ -138,22 +139,25 @@ J _metrics(List orders, int uid) {
   final collectorByMaterial = <String, int>{};
   final collectorBuyerCounts = <String, int>{};
   for (final J o in orders) {
-    final mass=_unit(o)=='kg';
-    if (mass && o['status']=='Accepted') collected += (o['pickedQuantity']??0) as int;
+    final mass = _unit(o) == 'kg';
+    if (mass && o['status'] == 'Accepted')
+      collected += (o['pickedQuantity'] ?? 0) as int;
     if (mass && ['Collected', 'Delivered', 'Rejected'].contains(o['status']))
       collected +=
           (o['kg'] as int) +
           (o['status'] == 'Delivered' ? (o['rejectedKg'] ?? 0) as int : 0);
-    if(mass) rejected += o['status'] == 'Rejected'
-        ? o['kg'] as int
-        : (o['rejectedKg'] ?? 0) as int;
+    if (mass)
+      rejected += o['status'] == 'Rejected'
+          ? o['kg'] as int
+          : (o['rejectedKg'] ?? 0) as int;
     if (o['status'] != 'Delivered') continue;
     final kg = mass ? o['kg'] as int : 0;
     delivered += kg;
     baseline += o['solo'] as int;
     freight += o['cost'] as int;
     members.addAll([o['owner'], o['carrier']]);
-    if (o['carrier'] == uid && (o['tripId'] ?? -1) > 0)
+    if (o['carrier'] == uid &&
+        ((o['tripId'] ?? -1) > 0 || o['deliveryMethod'] == 'ReLoop'))
       earnings += o['cost'] as int;
     if (o['carrier'] == uid) {
       collectorCompleted++;
@@ -173,31 +177,48 @@ J _metrics(List orders, int uid) {
         collectorExpenses += (o['operatingCost'] as int?) ?? 0;
       }
     }
-    final isBuyer = o['owner'] == uid || o['buyerId'] == uid;
+    final selfMove =
+        o['demandId'] == null &&
+        o['offerId'] == null &&
+        (o['parts'] as List).every((p) => p['owner'] == o['owner']);
+    final transportOnly = o['standalone'] == true || selfMove;
+    final isBuyer =
+        !transportOnly && (o['owner'] == uid || o['buyerId'] == uid);
     if (isBuyer) {
       personalCompletedPurchases++;
       personalPurchasedKg += kg;
-      personalSpend += _value(o) + (o['cost'] as int? ?? 0);
+      personalSpend +=
+          _value(o) +
+          ((o['payer'] == null || o['payer'] == 'buyer')
+              ? (o['cost'] as int? ?? 0)
+              : 0);
       final mat = _categoryOf(o['material']);
       personalPurchasedByMaterial[mat] =
           (personalPurchasedByMaterial[mat] ?? 0) + kg;
     }
     var soldInOrder = false;
-    for (final p in o['parts']) {
-      members.add(p['owner']);
-      if (p['owner'] == uid) {
-        soldInOrder = true;
-        final pkg = p['kg'] as int;
-        handling += (p['handlingShare'] ?? 0) as int;
-        proceeds += pkg * ((p['price'] ?? 0) as int);
-        personalSoldKg += mass ? pkg : 0;
-        final mat = _categoryOf(o['material']);
-        personalSoldByMaterial[mat] = (personalSoldByMaterial[mat] ?? 0) + (mass ? pkg : 0);
+    if (!transportOnly) {
+      for (final p in o['parts']) {
+        members.add(p['owner']);
+        if (p['owner'] == uid) {
+          soldInOrder = true;
+          final pkg = p['kg'] as int;
+          handling += (p['handlingShare'] ?? 0) as int;
+          proceeds +=
+              pkg * ((p['price'] ?? 0) as int) -
+              (p['freightShare'] as int? ?? 0);
+          personalSoldKg += mass ? pkg : 0;
+          final mat = _categoryOf(o['material']);
+          personalSoldByMaterial[mat] =
+              (personalSoldByMaterial[mat] ?? 0) + (mass ? pkg : 0);
+        }
       }
     }
     if (soldInOrder) personalCompletedSales++;
+    if (o['standalone'] == true) continue;
     final method = o['method'];
-    if (!mass || !counts.containsKey(method) || o['recoveredAt'] == null) continue;
+    if (!mass || !counts.containsKey(method) || o['recoveredAt'] == null)
+      continue;
     counts[method] = counts[method]! + kg;
     if (method == 'Dispose') continue;
     recovered += kg;
@@ -238,8 +259,9 @@ J _metrics(List orders, int uid) {
       'netEarnings': collectorRevenue - collectorExpenses,
       'transportedKg': collectorTransportedKg,
       'completedCollections': collectorCompleted,
-      'recurringPartners':
-          collectorBuyerCounts.values.where((c) => c >= 2).length,
+      'recurringPartners': collectorBuyerCounts.values
+          .where((c) => c >= 2)
+          .length,
       'partnerDeliveries': collectorBuyerCounts,
       'byMaterial': collectorByMaterial,
     },
@@ -269,8 +291,14 @@ List<String> _notices(List orders, List offers, int uid) => [
     if (o['owner'] == uid ||
         o['carrier'] == uid ||
         o['parts'].any((p) => p['owner'] == uid || p['hubOwner'] == uid))
-      "#${o['id']} · ${o['kg']} ${o['unit'] ?? 'kg'} ${o['material']} · ${o['method'] ?? o['status']}${o['status']=='Accepted' && o['pickedQuantity']!=null?' · ${o['pickedQuantity']} picked up':o['status']=='Collected' && o['deliveredQuantity']!=null?' · ${o['deliveredQuantity']} received':''}${o['owner'] == uid && o['status'] == 'Delivered' && o['method'] == null ? ' — confirm recovery' : ''}",
-  for (final o in offers.reversed.where((o)=>o['agreement']!=true))
+      "#${o['id']} · ${o['kg']} ${o['unit'] ?? 'kg'} ${o['material']} · ${o['method'] ?? o['status']}${o['status'] == 'Accepted' && o['pickedQuantity'] != null
+          ? ' · ${o['pickedQuantity']} picked up'
+          : o['status'] == 'Collected' && o['deliveredQuantity'] != null
+          ? ' · ${o['deliveredQuantity']} received'
+          : ''}${o['standalone'] != true && o['owner'] == uid && o['status'] == 'Delivered' && o['method'] == null ? ' — confirm recovery' : ''}",
+  for (final o in offers.reversed.where(
+    (o) => o['agreement'] != true && o['freight'] != true,
+  ))
     if (o['owner'] == uid ||
         o['seller'] == uid ||
         o['buyerId'] == uid ||

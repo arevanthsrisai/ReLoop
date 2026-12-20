@@ -946,6 +946,14 @@ class _MarketplaceMapViewState extends State<_MarketplaceMapView> {
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
+                        if (!widget.isSupply)
+                          Text(
+                            _arrangement(sel),
+                            style: TextStyle(
+                              color: context.accent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         const SizedBox(height: 8),
                         Wrap(
                           spacing: 8,

@@ -175,6 +175,7 @@ extension _Circularity on _ExchangeState {
     final recovery = orders
         .where(
           (o) =>
+              o['standalone'] != true &&
               mine(o) &&
               o['status'] == 'Delivered' &&
               o['recoveredAt'] == null &&
@@ -371,7 +372,40 @@ extension _Circularity on _ExchangeState {
     button: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (o['handoverSteps']==null && ['Accepted', 'Collected', 'Delivered'].contains(o['status']))
+        if (o['deliveryMethod'] != null) ...[
+          Text(
+            'Transport confirmed · ${_arrangement(o)}',
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              color: context.accent,
+            ),
+          ),
+          Text(switch (o['status']) {
+            'Accepted' => 'Pickup pending',
+            'Collected' => 'Picked up · Delivery pending',
+            'Delivered' => 'Delivery confirmed',
+            _ => '${o['status']}',
+          }),
+          if (!isTransporter) ...[
+            for (final p in o['parts'])
+              Text(
+                '${p['name']} · ${p['kg']} ${o['unit'] ?? 'kg'}${o['standalone'] == true ? '' : ' × ₹${p['price'] ?? 0}'}${p['freightShare'] == null || o['standalone'] == true ? '' : ' · ₹${p['freightShare']} freight'}',
+              ),
+            Text(
+              o['standalone'] == true
+                  ? _balance(o, 0)
+                  : 'Material total ₹${_materialValue(o)}\n${_balance(o, _materialValue(o))}',
+            ),
+          ] else
+            Text(
+              'Carrier only · ${_payerLabel(o['payer'])} pays ₹${o['cost']}',
+            ),
+          if ((o['km'] ?? 0) > 0)
+            Text('${o['km']} km · ${o['distanceSource'] ?? 'Estimated'}'),
+          const SizedBox(height: 10),
+        ],
+        if (o['handoverSteps'] == null &&
+            ['Accepted', 'Collected', 'Delivered'].contains(o['status']))
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: LinearProgressIndicator(
@@ -396,7 +430,8 @@ extension _Circularity on _ExchangeState {
           Text('Deadline: ${localTime(o['deadline'])}'),
         if (o['schedule'] != null) Text('Pickup: ${localTime(o['schedule'])}'),
         ...handoff(o),
-        if (o['status'] == 'Delivered' &&
+        if (o['standalone'] != true &&
+            o['status'] == 'Delivered' &&
             mine(o) &&
             o['recoveredAt'] == null &&
             o['method'] == null)
@@ -416,10 +451,11 @@ extension _Circularity on _ExchangeState {
                     'lng': p['geo']['lng'],
                     'label': p['location'] ?? p['name'] ?? 'Pickup',
                   },
-              if (o['destGeo'] is J && o['destGeo']['lat'] is num)
+              if ((o['destGeo'] ?? o['geo']) is J &&
+                  (o['destGeo'] ?? o['geo'])['lat'] is num)
                 {
-                  'lat': o['destGeo']['lat'],
-                  'lng': o['destGeo']['lng'],
+                  'lat': (o['destGeo'] ?? o['geo'])['lat'],
+                  'lng': (o['destGeo'] ?? o['geo'])['lng'],
                   'label': o['location'] ?? 'Delivery',
                 },
             ];
@@ -429,7 +465,10 @@ extension _Circularity on _ExchangeState {
                 stops: stops,
               );
             } else {
-              showDirectionsMenu(o['destGeo'] as J?, o['location'] as String?);
+              showDirectionsMenu(
+                (o['destGeo'] ?? o['geo']) as J?,
+                o['location'] as String?,
+              );
             }
           },
         ),

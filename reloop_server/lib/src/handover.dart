@@ -20,7 +20,10 @@ List<J> _legs(J order) {
       (order['scope'] == mover || order['scope'] == -1000 - mover);
   final ownPickup = mover == buyer && !simulatedRoute;
   final sellerDelivery =
-      !simulatedRoute && !ownPickup && parts.every((x) => x['owner'] == mover);
+      !simulatedRoute &&
+      !ownPickup &&
+      (order['deliveryMethod'] == 'Seller delivery' ||
+          parts.every((x) => x['owner'] == mover));
   final delivery = !accepted || sellerDelivery;
   final loads = <int, int>{};
   for (final part in parts) {
@@ -59,7 +62,36 @@ List<J> _legs(J order) {
     });
   }
 
-  if (delivery) {
+  if (order['standalone'] == true && !delivery) {
+    for (final (i, part) in parts.indexed) {
+      final owner = part['owner'] as int;
+      final name = part['name'] ?? 'Pickup ${i + 1}';
+      final loc = part['location'] ?? '';
+      leg(
+        'pickup:$i',
+        owner,
+        mover,
+        part['kg'] as int,
+        '$name${loc.isEmpty ? '' : ' ($loc)'}',
+        ownPickup
+            ? 'Buyer #$buyer'
+            : order['deliveryMethod'] == 'ReLoop'
+            ? 'Transporter #$mover'
+            : 'Collector #$mover',
+      );
+    }
+  } else if (sellerDelivery && loads.length > 1) {
+    for (final e in loads.entries) {
+      leg(
+        'delivery:${e.key}',
+        buyer,
+        e.key,
+        e.value,
+        'Supplier #${e.key}',
+        'Buyer #$buyer',
+      );
+    }
+  } else if (delivery) {
     // A pre-upgrade buyer pickup may still be awaiting its last confirmation.
     final scanner = ownPickup && loads.length == 1 ? loads.keys.single : mover;
     leg(
@@ -80,7 +112,11 @@ List<J> _legs(J order) {
         mover,
         e.value,
         '$name #${e.key}',
-        ownPickup ? 'Buyer #$buyer' : 'Collector #$mover',
+        ownPickup
+            ? 'Buyer #$buyer'
+            : order['deliveryMethod'] == 'ReLoop'
+            ? 'Transporter #$mover'
+            : 'Collector #$mover',
       );
     }
   }
@@ -100,6 +136,23 @@ J orderView(J o, int uid, DateTime now, {bool practice = false}) {
           'canScan': practice || leg['scanner'] == uid,
         },
   ];
+  if (uid != o['carrier']) view.remove('expense');
+  view['ownership'] = o['standalone'] == true
+      ? 'requester'
+      : (o['status'] == 'Delivered' ? 'buyer' : 'suppliers');
+  view['custody'] = {
+    'suppliers':
+        o['kg'] -
+        (o['pickedQuantity'] ??
+            (o['status'] == 'Delivered' || o['status'] == 'Collected'
+                ? o['kg']
+                : 0)),
+    'carrier':
+        (o['pickedQuantity'] ?? (o['status'] == 'Collected' ? o['kg'] : 0)) -
+        (o['deliveredQuantity'] ?? 0),
+    'buyer':
+        o['deliveredQuantity'] ?? (o['status'] == 'Delivered' ? o['kg'] : 0),
+  };
   view['practiceTransfer'] = practice;
   return view;
 }

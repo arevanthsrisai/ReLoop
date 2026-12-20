@@ -177,7 +177,7 @@ extension _Discover on _ExchangeState {
         : "${row['location']} · ₹${row['price']}/kg";
     return tile(
       title,
-      '${organisation(row)}\n$text${trip ? '' : ' · ${categoryOf(row['material'])}'}',
+      '${organisation(row)}\n${key == 'demands' ? '${_arrangement(row)}\n' : ''}$text${trip ? '' : ' · ${categoryOf(row['material'])}'}',
       image: row['image'],
       icon: trip ? Icons.local_shipping_outlined : Icons.factory_outlined,
       button: TextButton(
@@ -345,7 +345,7 @@ extension _Discover on _ExchangeState {
                     '${simulated.contains(d) ? 'Demo · ' : ''}${organisation(d)}',
                   ),
                   subtitle: Text(
-                    "${d['location']} · ${d['kg']} kg · up to ₹${d['price']}/kg\n${d['description'] ?? ''}",
+                    "${d['location']} · ${d['kg']} kg · up to ₹${d['price']}/kg\n${_arrangement(d)} · ${d['description'] ?? ''}",
                   ),
                 ),
               const Text(
@@ -405,6 +405,7 @@ extension _Discover on _ExchangeState {
       }
       return null;
     }
+
     final ca = lookup(sa), cb = lookup(sb);
     if (ca == null || cb == null) return null;
     const r = 6371.0;

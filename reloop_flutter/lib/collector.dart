@@ -38,6 +38,10 @@ extension _Collector on _ExchangeState {
       for (final s in suppliers) s['supplyId'] as int: '${s['takeKg']}',
     };
     var model = 'aggregation';
+    final reloopTerms = _Terms({
+      'deliveryMethod': 'ReLoop',
+      'payer': 'requester',
+    }, allowRequester: true);
     var feeText = opp['transportationFee'] != null
         ? '${opp['transportationFee']}'
         : '';
@@ -119,6 +123,11 @@ extension _Collector on _ExchangeState {
                           selected: model == 'transportation',
                           onSelected: (_) =>
                               refresh(() => model = 'transportation'),
+                        ),
+                        ChoiceChip(
+                          label: const Text('Hire ReLoop transporter'),
+                          selected: model == 'reloop',
+                          onSelected: (_) => refresh(() => model = 'reloop'),
                         ),
                       ],
                     ),
@@ -208,82 +217,84 @@ extension _Collector on _ExchangeState {
                         },
                       ),
                     const SizedBox(height: 12),
-                    if (model == 'transportation')
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: TextFormField(
-                          initialValue: feeText,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Agreed collection fee (₹)',
+                    if (model == 'reloop')
+                      reloopTerms.fields(value: indPay)
+                    else ...[
+                      if (model == 'transportation')
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: TextFormField(
+                            initialValue: feeText,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'Agreed collection fee (₹)',
+                            ),
+                            onChanged: (val) =>
+                                refresh(() => feeText = val.trim()),
+                            validator: (val) {
+                              if (model != 'transportation') return null;
+                              final n = int.tryParse(val ?? '');
+                              if (n == null || n <= 0) {
+                                return 'Enter positive collection fee';
+                              }
+                              return null;
+                            },
                           ),
-                          onChanged: (val) =>
-                              refresh(() => feeText = val.trim()),
-                          validator: (val) {
-                            if (model != 'transportation') return null;
-                            final n = int.tryParse(val ?? '');
-                            if (n == null || n <= 0) {
-                              return 'Enter positive collection fee';
-                            }
-                            return null;
-                          },
                         ),
+                      TextFormField(
+                        initialValue: expText,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Estimated collection & transport expenses (₹, optional)',
+                        ),
+                        onChanged: (val) => refresh(() => expText = val.trim()),
+                        validator: (val) {
+                          if ((val ?? '').trim().isEmpty) return null;
+                          final n = int.tryParse(val!.trim());
+                          if (n == null || n < 0) {
+                            return 'Enter 0 or positive amount';
+                          }
+                          return null;
+                        },
                       ),
-                    TextFormField(
-                      initialValue: expText,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Estimated collection & transport expenses (₹, optional)',
-                      ),
-                      onChanged: (val) => refresh(() => expText = val.trim()),
-                      validator: (val) {
-                        if ((val ?? '').trim().isEmpty) return null;
-                        final n = int.tryParse(val!.trim());
-                        if (n == null || n < 0) {
-                          return 'Enter 0 or positive amount';
-                        }
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 14),
-                    Card(
-                      color: context.soft,
-                      margin: EdgeInsets.zero,
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Combined: $combinedKg kg ($pct% of $reqKg kg demand)',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            if (model == 'aggregation') ...[
-                              Text('Supplier payments: ₹$supplierPay'),
-                              Text('Expected industry payment: ₹$indPay'),
-                              Text('Gross spread: ₹${indPay - supplierPay}'),
-                            ] else
+                      const SizedBox(height: 14),
+                      Card(
+                        color: context.soft,
+                        margin: EdgeInsets.zero,
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
                               Text(
-                                'Collection fee: ${transFee != null ? '₹$transFee' : 'Enter fee'}',
+                                'Combined: $combinedKg kg ($pct% of $reqKg kg demand)',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
-                            Text(
-                              'Expenses: ${estExp != null ? '₹$estExp' : 'Unknown (not assumed zero)'}',
-                            ),
-                            Text(
-                              net != null
-                                  ? 'Estimated net earnings: ₹$net'
-                                  : 'Estimated net earnings: Unknown expenses',
-                              style: TextStyle(
-                                color: context.accent,
-                                fontWeight: FontWeight.bold,
+                              if (model == 'aggregation') ...[
+                                Text('Supplier payments: ₹$supplierPay'),
+                                Text('Expected industry payment: ₹$indPay'),
+                                Text('Gross spread: ₹${indPay - supplierPay}'),
+                              ] else
+                                Text(
+                                  'Collection fee: ${transFee != null ? '₹$transFee' : 'Enter fee'}',
+                                ),
+                              Text(
+                                'Expenses: ${estExp != null ? '₹$estExp' : 'Unknown (not assumed zero)'}',
                               ),
-                            ),
-                          ],
+                              Text(
+                                net != null ? 'Estimated net earnings: ₹$net' : 'Estimated net earnings: Unknown expenses',
+                                style: TextStyle(
+                                  color: context.accent,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -321,14 +332,24 @@ extension _Collector on _ExchangeState {
     final exp = int.tryParse(expText.trim());
 
     if (confirmed != true || !mounted) return;
-    await update('acceptOpportunity', {
-      'demandId': opp['demandId'],
-      'model': model,
-      'parts': parts,
-      'tripId': ?opp['tripId'],
-      if (model == 'transportation' && fee != null) 'collectionFee': fee,
-      'estimatedExpenses': ?exp,
-    });
+    if (model == 'reloop') {
+      await update('requestTransport', {
+        'demandId': opp['demandId'],
+        'parts': [
+          for (final p in parts) {'id': p['supplyId'], 'kg': p['kg']},
+        ],
+        ...reloopTerms.payload(),
+      });
+    } else {
+      await update('acceptOpportunity', {
+        'demandId': opp['demandId'],
+        'model': model,
+        'parts': parts,
+        'tripId': ?opp['tripId'],
+        if (model == 'transportation' && fee != null) 'collectionFee': fee,
+        'estimatedExpenses': ?exp,
+      });
+    }
     await loadCollectorOpportunities();
     shell.currentState?.select(1);
   }
@@ -570,6 +591,15 @@ extension _Collector on _ExchangeState {
                   ],
                   const SizedBox(height: 8),
                   Text(
+                    _arrangement(
+                      (state['demands'] as List)
+                              .cast<J>()
+                              .where((d) => d['id'] == opp['demandId'])
+                              .firstOrNull ??
+                          opp,
+                    ),
+                  ),
+                  Text(
                     'Supplier payments: ₹${opp['totalSupplierPayments']} · Expected industry payment: ₹${opp['expectedIndustryPayment']}',
                   ),
                   Text(
@@ -608,6 +638,20 @@ extension _Collector on _ExchangeState {
                         icon: const Icon(Icons.tune),
                         label: const Text('Inspect & accept opportunity'),
                       ),
+                      if ((state['demands'] as List)
+                              .cast<J>()
+                              .where((d) => d['id'] == opp['demandId'])
+                              .firstOrNull
+                          case final demand?)
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.local_shipping_outlined),
+                          label: const Text('Sell my stock with ReLoop'),
+                          onPressed: () => transact('proposeSale', {
+                            ...demand,
+                            'deliveryMethod': 'ReLoop',
+                            'payer': 'supplier',
+                          }, initialKg: opp['combinedKg']),
+                        ),
                       OutlinedButton.icon(
                         onPressed: () {
                           final stops = <J>[
@@ -727,6 +771,18 @@ extension _Collector on _ExchangeState {
       'Trips',
       'Manage accepted opportunities, pickups, deliveries and your vehicle routes.',
       [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: OutlinedButton.icon(
+              onPressed: () => requestTransportDialog(),
+              icon: const Icon(Icons.local_shipping_outlined),
+              label: const Text('Request transport'),
+            ),
+          ),
+        ),
+        ...freightPanel(),
         ...collectorAgreementCards(),
         if (orders.isEmpty && myTrips.isEmpty)
           tile(

@@ -7,6 +7,7 @@ void main() {
   J call(String who, String action, [J args = const {}]) =>
       apply(s, action, {'token': who, ...args});
   const lot = {
+    'deliveryMethod': 'ReLoop',
     'material': 'PET',
     'location': 'Hyderabad',
     'kg': 20,
@@ -62,6 +63,7 @@ void main() {
       'expectedKg': 50,
       'tripId': m['options'].first['id'],
     };
+    s['demands'].single.remove('deliveryMethod'); // Legacy booking.
     final result = call(b, 'accept', booking);
     expect(result['demands'].single['kg'], 30);
     expect(result['trips'].single['capacity'], 1);
@@ -86,7 +88,7 @@ void main() {
     expect(call(r, 'snapshot')['orders'], isEmpty);
   });
   test('role permissions, requirements, invalid fields', () {
-    expect(() => call(c, 'demand', lot), throwsFormatException);
+    expect(call(c, 'demand', lot)['demands'].single['buyerRole'], 'Collector');
     expect(
       () => call(b, 'trip', {
         'km': 1,
@@ -114,7 +116,7 @@ void main() {
     final d = call(r, 'demand', {
       ...lot,
       'material': 'Reusable',
-    })['demands'].single;
+    })['demands'].last;
     final m = call(r, 'match', {'demandId': d['id']});
     expect(m['explanation'], contains('Reuse'));
   });

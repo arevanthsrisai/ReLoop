@@ -23,7 +23,7 @@ J _recurring(
   List Function(String) rows,
   J Function(String, J) add,
 ) {
-  if (user['role'] != 'Industry') reject('Requires Industry account');
+  if (_marketRole(user['role']) != 'Industry') reject('Requires Industry account');
   final uid = user['id'];
   List<J> profiles() => rows('recurringProfiles').cast<J>();
   List<J> agreements() => rows('partnerships').cast<J>();
@@ -53,6 +53,8 @@ J _recurring(
       'Buyer pickup',
       'Supplier delivery',
       'Collector transport',
+      'Seller delivery',
+      'ReLoop',
     ]),
   };
   bool party(J a) => a['owner'] == uid || a['partner'] == uid;
@@ -74,6 +76,14 @@ J _recurring(
         ]),
         'price': number('price', zero: true),
         'quality': text(p, 'quality'),
+        if (p['direction'] == 'Require') ...{
+          'buyerRole': 'Industry',
+          ..._demandTransport({
+            ...p,
+            // An edit may echo the previous budget when switching to direct.
+            if (p['id'] != null && p['deliveryMethod'] != 'ReLoop') 'budget': null,
+          }),
+        },
       };
       if (p['id'] == null) {
         add('recurringProfiles', fields);
@@ -83,6 +93,9 @@ J _recurring(
                 .where((a) => a['owner'] == uid && a['id'] == p['id'])
                 .firstOrNull ??
             reject('Profile unavailable');
+        for (final key in ['deliveryMethod', 'budget', 'volume', 'buyerRole']) {
+          a.remove(key);
+        }
         a.addAll(fields);
       }
       break;

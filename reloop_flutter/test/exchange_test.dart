@@ -111,7 +111,16 @@ void main() {
       );
       await tap('Make offer');
       expect(find.textContaining('₹15/kg'), findsWidgets);
-      await t.enterText(find.byType(TextField).last, '66');
+      await tap('Buyer pickup');
+      await tap('ReLoop transport');
+      await t.enterText(
+        find.widgetWithText(TextFormField, 'Load volume (litres)'),
+        '80',
+      );
+      await t.enterText(
+        find.widgetWithText(TextFormField, 'Transport budget (₹, optional)'),
+        '66',
+      );
       await tap('Send offer');
       expect(calls.last.$1, 'bid');
       expect(calls.last.$2['cost'], 66);
@@ -215,7 +224,7 @@ void main() {
                 'id': 1,
                 'name': 'Seller',
                 'location': 'Guntur',
-                'role': 'Transporter',
+                'role': 'Industry',
               },
               'supplies': [lot],
               'history': [lot],
@@ -252,8 +261,14 @@ void main() {
               if (a == 'login') return {'token': 'test'};
               if (a == 'scan') {
                 return {
-                  'items':[{'materialCategory':'Glass','listingTitle':'Jar','visibleCondition':'Clean'}],
-                  'source':'Groq',
+                  'items': [
+                    {
+                      'materialCategory': 'Glass',
+                      'listingTitle': 'Jar',
+                      'visibleCondition': 'Clean',
+                    },
+                  ],
+                  'source': 'Groq',
                 };
               }
               if (a == 'supply') posted = p;

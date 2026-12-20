@@ -6,7 +6,9 @@ void main() {
   late J state;
   J act(String who, String action, [J args = const {}]) =>
       apply(state, action, {'token': who, ...args});
-  const lot = {'material': 'PET', 'location': 'Guntur', 'kg': 20, 'price': 24};
+  const lot = {'material': 'PET', 'location': 'Guntur', 'kg': 20, 'price': 24, 'deliveryMethod': 'Buyer pickup'};
+  // Exercise old bookings against a pre-freight demand without changing the RPC.
+  void legacyDemand() => state['demands'].single.remove('deliveryMethod');
   setUp(() {
     state = initial();
     for (final role in [
@@ -40,6 +42,7 @@ void main() {
       final ref = {
         'demandId': act(buyer, 'demand', lot)['demands'].single['id'],
       };
+      legacyDemand();
       final parts = act(buyer, 'match', ref)['parts'];
       expect(parts.single['id'], id);
       final booking = {...ref, 'parts': parts, 'tripId': -1, 'pickupCost': 20};
@@ -62,6 +65,7 @@ void main() {
       act(h, 'supply', lot);
       expect(act(c, 'snapshot', {'practiceGroup': -305})['supplies'], isEmpty);
       final d = act(b, 'demand', lot)['demands'].single;
+      legacyDemand();
       final ref = {'demandId': d['id']};
       final match = act(b, 'match', ref);
       final o = act(b, 'accept', {
@@ -111,7 +115,7 @@ void main() {
     expect(act(h, 'renew', ref)['supplies'].length, 2);
     expect(() => act(h, 'renew', ref), throwsFormatException);
     expect(act(h, 'close', {...ref, 'kind': 'supplies'})['supplies'].length, 1);
-    expect(() => act(c, 'demand', lot), throwsFormatException);
+    expect(act(c, 'demand', lot)['demands'].single['buyerRole'], c);
     expect(() => act(h, 'trip', lot), throwsFormatException);
   });
   test('partial lot, seller delivery, role checks, impact exactly once', () {
@@ -119,6 +123,7 @@ void main() {
     final d = {
       'demandId': act(b, 'demand', {...lot, 'kg': 12})['demands'].single['id'],
     };
+    legacyDemand();
     final m = act(b, 'match', d);
     expect(m['options'].length, 2);
     final booking = {...d, 'parts': m['parts'], 'tripId': -2};
@@ -163,6 +168,7 @@ void main() {
         'price': 32,
       })['demands'].single['id'],
     };
+    legacyDemand();
     final preview = act(b, 'match', d);
     act(h, 'edit', {'id': x['id'], 'price': 25, 'kg': 20});
     final request = {
@@ -229,6 +235,7 @@ void main() {
 
       // Buyer posts demand; another supply exists -> priceGuide becomes sufficient
       final d = runAs(buyer, 'demand', {
+        'deliveryMethod': 'Buyer pickup',
         'material': 'Plastics',
         'kg': 30,
         'price': 28,
@@ -258,8 +265,8 @@ void main() {
       expect(matches.single['buyerName'], 'Deccan Works');
       expect(matches.single['bookableKg'], 20);
       expect(matches.single['matchType'], 'Full');
-      expect(matches.single['transportKnown'], false);
-      expect(matches.single['netEarnings'], isNull);
+      expect(matches.single['transportKnown'], true);
+      expect(matches.single['netEarnings'], 560);
       expect(matches.single['distanceKm'], greaterThan(0));
 
       // Individual sends selling proposal -> Buyer counters -> Individual accepts
@@ -355,6 +362,8 @@ void main() {
 
       // Industry needs 100 kg Paper & Cardboard at ₹18/kg
       final dem = runAs(ind, 'demand', {
+        'deliveryMethod': 'ReLoop',
+        'volume': 600,
         'material': 'Paper & Cardboard',
         'kg': 100,
         'price': 18,

@@ -94,6 +94,7 @@ void main(List<String> args) async {
     'location': 'Amaravati',
   });
   await call('demand', {
+    'deliveryMethod': 'Buyer pickup',
     'material': 'Glass',
     'price': 9,
     'kg': 12,

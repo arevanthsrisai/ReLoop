@@ -25,9 +25,6 @@ extension _Workflows on _ExchangeState {
     int? initialSupplyId,
     int? initialKg,
     int? initialPrice,
-    String? initialDeliveryMethod,
-    int? initialTripId,
-    int? initialCost,
   }) async {
     final profile = action == 'profile',
         bid = action == 'bid',
@@ -41,7 +38,9 @@ extension _Workflows on _ExchangeState {
       'counter': 'Send counteroffer',
       'edit': 'Save listing',
       'close': 'Close post',
-      'agree': 'Confirm order',
+      'agree': v['deliveryMethod'] == 'ReLoop'
+          ? 'Request transport'
+          : 'Confirm order',
       'replay': 'Repeat PET demo',
       'renew': 'Renew listing',
     };
@@ -50,23 +49,14 @@ extension _Workflows on _ExchangeState {
       if (bid || edit || proposeSale) 'kg': '${initialKg ?? v['kg']}',
       if (bid || edit || counter || proposeSale)
         'price': '${initialPrice ?? v['price']}',
-      if (bid || proposeSale) 'cost': '${initialCost ?? 0}',
     };
     final fields = {
       'name': 'Name or organisation',
       'location': 'City',
       'kg': 'Quantity (${v['unit'] ?? 'kg'})',
       'price': 'Price (₹/${v['unit'] ?? 'kg'})',
-      'cost': 'Estimated transport cost (₹)',
     };
-    final trips = ((state['trips'] as List?) ?? []).cast<J>();
-    var deliveryMethod =
-        initialDeliveryMethod ??
-        (v['deliveryMethod'] as String? ?? 'Buyer pickup');
-    var selectedTripId =
-        initialTripId ??
-        (v['tripId'] as int?) ??
-        (trips.isNotEmpty ? trips.first['id'] as int : -1);
+    final terms = _Terms(v);
     final myMatchingSupplies = proposeSale
         ? ((state['supplies'] as List?) ?? [])
               .cast<J>()
@@ -135,9 +125,13 @@ extension _Workflows on _ExchangeState {
                       '${v['kg']} ${v['unit'] ?? 'kg'} ${v['material'] ?? v['title']} at ₹${v['price']}/${v['unit'] ?? 'kg'} · ₹${(v['price'] as int) * (v['kg'] as int)} for material\n${v['deliveryMethod'] ?? 'Buyer pickup'} · ₹${v['cost'] ?? '—'} estimated transport',
                     ),
                   if (action == 'agree')
-                    const Text(
-                      'This books the order and reserves the material atomically.',
+                    Text(
+                      terms.hired
+                          ? 'This opens a transport request. No stock is reserved until everyone approves the selected quote.'
+                          : 'This books the order and reserves material.',
                     ),
+                  if (action == 'agree')
+                    Text(_balance(v, v['kg'] * v['price'])),
                   if (proposeSale && myMatchingSupplies.isNotEmpty) ...[
                     const SizedBox(height: 12),
                     DropdownButtonFormField<int?>(
@@ -162,86 +156,6 @@ extension _Workflows on _ExchangeState {
                       onChanged: (val) => refresh(() => selectedSupplyId = val),
                     ),
                   ],
-                  if (bid || proposeSale || counter) ...[
-                    const SizedBox(height: 14),
-                    DropdownButtonFormField<String>(
-                      isExpanded: true,
-                      initialValue: deliveryMethod,
-                      decoration: const InputDecoration(
-                        labelText: 'Delivery arrangement',
-                      ),
-                      items: [
-                        const DropdownMenuItem(
-                          value: 'Buyer pickup',
-                          child: Text('Buyer pickup'),
-                        ),
-                        const DropdownMenuItem(
-                          value: 'Seller delivery',
-                          child: Text('Seller delivery'),
-                        ),
-                        if (trips.isNotEmpty && (v['unit'] ?? 'kg') == 'kg')
-                          const DropdownMenuItem(
-                            value: 'Collector',
-                            child: Text(
-                              'Collection through available collector',
-                            ),
-                          ),
-                      ],
-                      onChanged: (val) {
-                        if (val == null) return;
-                        refresh(() {
-                          deliveryMethod = val;
-                          if (val == 'Collector' &&
-                              selectedTripId <= 0 &&
-                              trips.isNotEmpty) {
-                            selectedTripId = trips.first['id'] as int;
-                          }
-                          if (val == 'Collector' && selectedTripId > 0) {
-                            final t = trips
-                                .where((e) => e['id'] == selectedTripId)
-                                .firstOrNull;
-                            if (t != null) values['cost'] = '${t['cost']}';
-                          } else if (val == 'Buyer pickup' &&
-                              (values['cost'] == null ||
-                                  values['cost']!.isEmpty)) {
-                            values['cost'] = '0';
-                          }
-                        });
-                      },
-                    ),
-                    if (deliveryMethod == 'Collector' && trips.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      DropdownButtonFormField<int>(
-                        isExpanded: true,
-                        initialValue:
-                            trips.any((t) => t['id'] == selectedTripId)
-                            ? selectedTripId
-                            : trips.first['id'] as int,
-                        decoration: const InputDecoration(
-                          labelText: 'Available collector route',
-                        ),
-                        items: [
-                          for (final t in trips)
-                            DropdownMenuItem<int>(
-                              value: t['id'] as int,
-                              child: Text(
-                                '${t['name']} · ₹${t['cost']} (${t['capacity']} kg cap)',
-                              ),
-                            ),
-                        ],
-                        onChanged: (val) {
-                          if (val == null) return;
-                          refresh(() {
-                            selectedTripId = val;
-                            final t = trips
-                                .where((e) => e['id'] == val)
-                                .firstOrNull;
-                            if (t != null) values['cost'] = '${t['cost']}';
-                          });
-                        },
-                      ),
-                    ],
-                  ],
                   for (final key in values.keys)
                     Padding(
                       padding: const EdgeInsets.only(top: 16),
@@ -260,12 +174,6 @@ extension _Workflows on _ExchangeState {
                                 : null;
                           }
                           final n = int.tryParse(val ?? '');
-                          if (key == 'cost') {
-                            if (n == null || n < 0) {
-                              return 'Enter 0 or a positive whole number';
-                            }
-                            return null;
-                          }
                           if (n == null || n <= 0) {
                             return 'Enter a positive whole number';
                           }
@@ -316,6 +224,13 @@ extension _Workflows on _ExchangeState {
                         ),
                       ),
                     ),
+                  if (bid || proposeSale || counter)
+                    terms.fields(
+                      value:
+                          (int.tryParse(values['kg'] ?? '${v['kg']}') ?? 0) *
+                          (int.tryParse(values['price'] ?? '0') ?? 0),
+                      weighed: (v['unit'] ?? 'kg') == 'kg',
+                    ),
                 ],
               ),
             ),
@@ -350,17 +265,16 @@ extension _Workflows on _ExchangeState {
               v['id'] ?? v['demandId'],
         if (proposeSale && selectedSupplyId != null)
           'supplyId': selectedSupplyId,
-        if (bid || proposeSale || counter) 'deliveryMethod': deliveryMethod,
-        if ((bid || proposeSale || counter) &&
-            deliveryMethod == 'Collector' &&
-            selectedTripId > 0)
-          'tripId': selectedTripId,
+        if (bid || proposeSale || counter) ...terms.payload(),
         if (profile && profileGeo != null) 'geo': profileGeo,
         for (final entry in values.entries)
           entry.key: profile ? entry.value.trim() : int.parse(entry.value),
       });
       if (action == 'replay') resetFilters();
       note(switch (action) {
+        'agree' when terms.hired =>
+          'Transport requested. Review quotes in Transport agreements.',
+        'agree' when isCollector => 'Order booked. See Trips.',
         'agree' =>
           isIndividual
               ? 'Order booked! Track handover below.'
@@ -378,13 +292,14 @@ extension _Workflows on _ExchangeState {
   }
 
   Future<void> showBuyerMatchesDialog(J supply, List<J> initialMatches) async {
-    var sortBy = 'net';
+    var sortBy = 'fit';
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, refresh) {
-          final sorted = List<J>.from(initialMatches)
-            ..sort((a, b) {
+          final sorted = List<J>.from(initialMatches);
+          if (sortBy != 'fit') {
+            sorted.sort((a, b) {
               if (sortBy == 'price') {
                 return (b['offeredPrice'] as int).compareTo(
                   a['offeredPrice'] as int,
@@ -405,6 +320,7 @@ extension _Workflows on _ExchangeState {
               if (na == null && nb != null) return 1;
               return (b['grossValue'] as int).compareTo(a['grossValue'] as int);
             });
+          }
           return AlertDialog(
             scrollable: true,
             title: Text(
@@ -426,6 +342,7 @@ extension _Workflows on _ExchangeState {
                       runSpacing: 8,
                       children: [
                         for (final entry in const {
+                          'fit': 'Recommended',
                           'net': 'Best net earnings',
                           'price': 'Highest offered price',
                           'distance': 'Nearest distance',
@@ -473,6 +390,9 @@ extension _Workflows on _ExchangeState {
                               Text(
                                 'Offered price: ₹${b['offeredPrice']}/${b['unit'] ?? 'kg'} · Material value: ₹${b['grossValue']}',
                               ),
+                              Text(_arrangement(b)),
+                              if (b['acquisitionCost'] != null)
+                                Text('Buyer total ₹${b['acquisitionCost']}'),
                               Text(
                                 b['transportKnown'] == true
                                     ? 'Est. transport: ₹${b['transportCost']} (${b['transportMode']})'
@@ -495,6 +415,7 @@ extension _Workflows on _ExchangeState {
                                   transact(
                                     'proposeSale',
                                     {
+                                      ...b,
                                       'id': b['demandId'],
                                       'demandId': b['demandId'],
                                       'buyerName': b['buyerName'],
@@ -506,12 +427,6 @@ extension _Workflows on _ExchangeState {
                                     initialSupplyId: supply['id'] as int,
                                     initialKg: b['bookableKg'] as int,
                                     initialPrice: b['offeredPrice'] as int,
-                                    initialDeliveryMethod: b['tripId'] != null
-                                        ? 'Collector'
-                                        : 'Buyer pickup',
-                                    initialTripId: b['tripId'] as int?,
-                                    initialCost:
-                                        (b['transportCost'] as int?) ?? 0,
                                   );
                                 },
                                 child: const Text('Send selling proposal'),
@@ -560,7 +475,7 @@ extension _Workflows on _ExchangeState {
         else
           'Seller: ${o['sellerName'] ?? 'seller'}',
         "${o['kg']} ${o['unit'] ?? 'kg'} · Total ₹$total · ${o['status']}",
-        "${o['deliveryMethod'] ?? 'Buyer pickup'} · ₹${o['cost'] ?? '—'} transport",
+        "${_modes[o['deliveryMethod']] ?? o['deliveryMethod'] ?? 'Buyer pickup'} · ${_balance(o, total)}",
       ].join('\n'),
       icon: Icons.handshake_outlined,
       button: canRespond

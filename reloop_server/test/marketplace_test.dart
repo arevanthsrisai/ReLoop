@@ -8,6 +8,7 @@ void main() {
   late J s;
   const seller = 'Household', buyer = 'Commercial', carrier = 'Collector';
   const lot = {
+    'deliveryMethod': 'Buyer pickup',
     'material': 'PET',
     'location': 'Hyderabad',
     'kg': 10,
@@ -45,7 +46,7 @@ void main() {
     act(seller, 'demand', input);
     act(carrier, 'trip', {...input, 'capacity': 10, 'km': 4, 'cost': 20});
     final public = act('Industry', 'snapshot');
-    expect(public['supplies'].single['sellerRole'], buyer);
+    expect(public['supplies'].single['sellerRole'], 'Industry');
     expect(public['demands'].single['sellerRole'], seller);
     expect(public['trips'].single['sellerRole'], carrier);
   });
@@ -93,6 +94,7 @@ void main() {
     }
     act(seller, 'supply', lot);
     final demand = act(buyer, 'demand', {...lot, 'kg': 20, 'price': 0});
+    s['demands'].single.remove('deliveryMethod'); // Legacy booking.
     expect(demand['hubs'].single['viable'], true);
     final ref = {
       'demandId': demand['demands'].single['id'],
@@ -137,6 +139,7 @@ void main() {
       'capacity': 10,
     })['trips'].single;
     final demand = act(buyer, 'demand', {...lot, 'price': 0})['demands'].single;
+    s['demands'].single.remove('deliveryMethod'); // Legacy booking.
     final ref = {'demandId': demand['id']};
     final match = act(buyer, 'match', ref);
     expect(match['options'].first['score'], inInclusiveRange(0, 100));
@@ -252,7 +255,8 @@ void main() {
         throwsFormatException,
       );
       act(carrier, 'leaveHub', claim);
-      for (final who in ['Transporter', 'Municipal', 'Aggregator']) {
+      expect(() => act('Transporter', 'claimPickup', claim), throwsFormatException);
+      for (final who in ['Municipal', 'Aggregator']) {
         final order = act(who, 'claimPickup', claim)['orders'].last;
         final ref = {'orderId': order['id']};
         act(who, 'failPickup', ref);

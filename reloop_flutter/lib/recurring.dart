@@ -2,8 +2,14 @@ part of 'main.dart';
 
 class RecurringPage extends StatefulWidget {
   final int uid;
+  final String? preferredTransport;
   final Future<J> Function(String, J) send;
-  const RecurringPage({super.key, required this.uid, required this.send});
+  const RecurringPage({
+    super.key,
+    required this.uid,
+    this.preferredTransport,
+    required this.send,
+  });
   @override
   State<RecurringPage> createState() => _RecurringPageState();
 }
@@ -44,9 +50,13 @@ class _RecurringPageState extends State<RecurringPage> {
   }
 
   String summary(J p) =>
-      "${p['quantity']} ${p['unit']} · ${p['frequency']} · ₹${p['price']}/${p['unit']} · ${p['quality']}";
+      "${p['quantity']} ${p['unit']} · ${p['frequency']} · ₹${p['price']}/${p['unit']} · ${p['quality']}${p['direction'] == 'Require' ? ' · ${_arrangement(p)}' : ''}";
   Future<void> form(String action, J initial, {bool agreement = false}) async {
     final draft = Map<String, dynamic>.of(initial);
+    final terms = _Terms({
+      'deliveryMethod': widget.preferredTransport,
+      ...initial,
+    });
     final key = GlobalKey<FormState>();
     Widget choice(String k, String label, List<String> values) {
       draft[k] ??= values.first;
@@ -101,7 +111,11 @@ class _RecurringPageState extends State<RecurringPage> {
                     choice('collection', 'Collection arrangements', [
                       'Buyer pickup',
                       'Supplier delivery',
-                      'Collector transport',
+                      'ReLoop',
+                      if (draft['collection'] == 'Collector transport')
+                        'Collector transport',
+                      if (draft['collection'] == 'Seller delivery')
+                        'Seller delivery',
                     ]),
                   ]
                 : [
@@ -121,6 +135,8 @@ class _RecurringPageState extends State<RecurringPage> {
                       numeric: true,
                     ),
                     field('quality', 'Quality requirements'),
+                    if (draft['direction'] == 'Require')
+                      terms.fields(demand: true),
                   ],
           ),
         ),
@@ -138,7 +154,16 @@ class _RecurringPageState extends State<RecurringPage> {
         ],
       ),
     );
-    if (ok == true && mounted) await load(action, draft);
+    if (ok == true && mounted) {
+      await load(action, {
+        ...{
+          for (final e in draft.entries)
+            if (!['budget', 'volume'].contains(e.key)) e.key: e.value,
+        },
+        if (!agreement && draft['direction'] == 'Require')
+          ...terms.payload(demand: true),
+      });
+    }
   }
 
   Widget button(String label, VoidCallback fn) =>

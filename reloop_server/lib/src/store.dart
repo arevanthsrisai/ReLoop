@@ -84,7 +84,9 @@ Future<J> _marketRows(String action, J p) => pool.runTx((tx) async {
     if (_transferActions.contains(action)) {
       // The session could have been revoked while waiting on the workspace.
       final stillSignedIn = await tx.execute(
-        Sql.named('SELECT id FROM public.rl_person WHERE id=@uid AND session_hash=@session FOR SHARE'),
+        Sql.named(
+          'SELECT id FROM public.rl_person WHERE id=@uid AND session_hash=@session FOR SHARE',
+        ),
         parameters: {'uid': user!['id'], 'session': account},
       );
       if (stillSignedIn.isEmpty) reject('Sign in again');
@@ -108,7 +110,8 @@ Future<J> _marketRows(String action, J p) => pool.runTx((tx) async {
       );
       // Each edition has its own 256-ID block. Translate every local link,
       // including allocation parts; never replenish an existing private copy.
-      await tx.execute(Sql.named(r'''
+      await tx.execute(
+        Sql.named(r'''
 WITH chosen AS MATERIALIZED (
  SELECT id, kind, body FROM public.rl_record WHERE scope=-308 AND body->>'catalog'='hyderabad14-v1' AND body->>'catalogEdition'='activity-v1'
  AND NOT EXISTS (SELECT FROM public.rl_record WHERE scope=@scope AND body->>'catalogEdition'='activity-v1')
@@ -120,7 +123,9 @@ WITH chosen AS MATERIALIZED (
  || CASE WHEN kind='orders' THEN jsonb_build_object('buyerId',CAST(@uid AS bigint),'carrier',CAST(@uid AS bigint),'sellerId',CAST(@uid AS bigint),'demandId',(body->>'demandId')::bigint+delta,'tripId',(body->>'tripId')::bigint+delta,'parts',(SELECT jsonb_agg(p||jsonb_build_object('id',(p->>'id')::bigint+delta,'owner',CAST(@uid AS bigint))) FROM jsonb_array_elements(body->'parts') p))
  WHEN kind='partnerships' THEN jsonb_build_object('source',(body->>'source')::bigint+delta,'target',(body->>'target')::bigint+delta,'sourceProfile',(body->'sourceProfile')||jsonb_build_object('scope',CAST(@scope AS bigint),'owner',CAST(@uid AS bigint),'id',(body->>'source')::bigint+delta),'targetProfile',(body->'targetProfile')||jsonb_build_object('scope',CAST(@scope AS bigint),'id',(body->>'target')::bigint+delta)) ELSE '{}'::jsonb END FROM chosen CROSS JOIN shift RETURNING id,scope,kind,body
 ) INSERT INTO public.rl_allocation SELECT scope,id,(p->>'id')::bigint,(p->>'kg')::int FROM copied CROSS JOIN LATERAL jsonb_array_elements(body->'parts') p WHERE kind='orders'
-'''), parameters: {'scope': scope, 'uid': user['id']});
+'''),
+        parameters: {'scope': scope, 'uid': user['id']},
+      );
     }
     final records = await tx.execute(
       Sql.named(
@@ -148,7 +153,35 @@ WITH chosen AS MATERIALIZED (
       for (final kind in _collections)
         for (final x in state[kind] ?? []) x['id']: jsonEncode(x),
   };
+  // Recheck the actual selected vehicle under the workspace lock, not a cached quote.
+  if (action == 'freightApprove') {
+    final job = (state['offers'] as List)
+        .where((j) => j['id'] == p['jobId'] && j['freight'] == true)
+        .firstOrNull;
+    if (job?['carrier'] != null) {
+      final drivers = await tx.execute(
+        Sql.named(
+          'SELECT body::text FROM public.rl_person WHERE id=@id FOR SHARE',
+        ),
+        parameters: {'id': job['carrier']},
+      );
+      if (drivers.isEmpty) reject('Transporter unavailable');
+      final driver = jsonDecode(drivers.single.first as String) as J;
+      if (driver['id'] == user!['id']) {
+        if (driver['session'] != user['session']) reject('Sign in again');
+        state['users'][0] = driver;
+      } else {
+        state['users'].add(driver);
+      }
+    }
+  }
   final output = apply(state, action, p);
+  if (action == 'agree' || action == 'requestTransport') {
+    for (final J j in state['offers']) {
+      if (j['freight'] == true && !prior.containsKey(j['id']))
+        output['_newJob'] = j;
+    }
+  }
   if (readonly) return output;
   if (state['next'] > first + 256) reject('Batch size exceeded');
   final current = state['users'].first as J;

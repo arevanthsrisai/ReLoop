@@ -2,59 +2,60 @@ part of 'main.dart';
 
 extension _ProfileFlow on _ExchangeState {
   void openProfile() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => ProfilePage(
-          initialState: state,
-          lotImageUrl: lotImageUrl,
-          pickLocation: pickLocationDialog,
-          onSaveProfile: (payload) async {
-            final next = await send('profile', payload);
-            if (mounted) {
-              updateState(() => state = next);
-            }
-            return next;
-          },
-          onUploadImage: (base64Data, mime) async {
-            if (base64Data.length <= 240000) {
-              return send('uploadImage', {'image': base64Data, 'mime': mime});
-            }
-            const chunkSize = 240000;
-            final total = (base64Data.length / chunkSize).ceil();
-            final uploadId = '${DateTime.now().microsecondsSinceEpoch}';
-            for (var i = 0; i < total; i++) {
-              final start = i * chunkSize;
-              final end = (start + chunkSize).clamp(0, base64Data.length);
-              await send('uploadImageChunk', {
-                'uploadId': uploadId,
-                'index': i,
-                'total': total,
-                'data': base64Data.substring(start, end),
-              });
-            }
-            return send('uploadImageFinish', {
-              'uploadId': uploadId,
-              'mime': mime,
-            });
-          },
-          onOpenRecurring: () {
-            Navigator.of(context).pop();
-            openRecurring();
-          },
-          onSignOut: () {
-            Navigator.of(context).pop();
-            signOut();
-          },
-          onRestartGuide: (simulation || judging)
-              ? () {
-                  Navigator.of(context).pop();
-                  restartDemoGuide();
-                }
-              : null,
-        ),
-      ),
-    );
+    if (isTransporter) {
+      shell.currentState?.select(3);
+      return;
+    }
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => profilePage()));
   }
+
+  Widget profilePage({bool embedded = false}) => ProfilePage(
+    key: ValueKey(user['id']),
+    initialState: state,
+    lotImageUrl: lotImageUrl,
+    pickLocation: pickLocationDialog,
+    onSaveProfile: (payload) async {
+      final next = await send('profile', payload);
+      if (mounted) {
+        updateState(() => state = next);
+      }
+      return next;
+    },
+    onUploadImage: (base64Data, mime) async {
+      if (base64Data.length <= 240000) {
+        return send('uploadImage', {'image': base64Data, 'mime': mime});
+      }
+      const chunkSize = 240000;
+      final total = (base64Data.length / chunkSize).ceil();
+      final uploadId = '${DateTime.now().microsecondsSinceEpoch}';
+      for (var i = 0; i < total; i++) {
+        final start = i * chunkSize;
+        final end = (start + chunkSize).clamp(0, base64Data.length);
+        await send('uploadImageChunk', {
+          'uploadId': uploadId,
+          'index': i,
+          'total': total,
+          'data': base64Data.substring(start, end),
+        });
+      }
+      return send('uploadImageFinish', {'uploadId': uploadId, 'mime': mime});
+    },
+    onOpenRecurring: () {
+      Navigator.of(context).pop();
+      openRecurring();
+    },
+    onSignOut: () {
+      if (!embedded) Navigator.of(context).pop();
+      signOut();
+    },
+    onRestartGuide: (simulation || judging)
+        ? () {
+            if (!embedded) Navigator.of(context).pop();
+            restartDemoGuide();
+          }
+        : null,
+  );
 }
 
 class ProfilePage extends StatefulWidget {
@@ -85,6 +86,11 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   late J _state = widget.initialState;
+  late final fleet = {
+    ..._fleet(_u),
+    'preferredTransport': _u['preferredTransport'] ?? 'Buyer pickup',
+  };
+  final fleetForm = GlobalKey<FormState>();
   late final _name = TextEditingController(text: '${_u['name'] ?? ''}');
   late final _location = TextEditingController(text: '${_u['location'] ?? ''}');
   late final _phone = TextEditingController(text: '${_u['phone'] ?? ''}');
@@ -210,6 +216,15 @@ class _ProfilePageState extends State<ProfilePage> {
     }
     final name = _name.text.trim();
     final location = _location.text.trim();
+    if (_role == 'Transporter' &&
+        (fleetForm.currentState?.validate() != true ||
+            _phone.text.trim().isEmpty)) {
+      setState(() {
+        _feedback = 'Check phone and vehicle details.';
+        _isError = true;
+      });
+      return;
+    }
     if (name.isEmpty || location.isEmpty) {
       setState(() {
         _feedback = 'Name and city/locality are required.';
@@ -225,6 +240,12 @@ class _ProfilePageState extends State<ProfilePage> {
       final payload = <String, dynamic>{
         'name': name,
         'location': location,
+        if (_role == 'Transporter') ...{
+          ..._fleet(fleet),
+          'rate': fleet['rate'] ?? 0,
+        },
+        if (_role == 'Industry')
+          'preferredTransport': fleet['preferredTransport'],
         'phone': _phone.text.trim(),
         'bio': _bio.text.trim(),
         if (_geo != null) 'geo': _geo,
@@ -449,7 +470,8 @@ class _ProfilePageState extends State<ProfilePage> {
                               children: [
                                 Chip(
                                   avatar: Icon(
-                                    _role == 'Collector'
+                                    _role == 'Collector' ||
+                                            _role == 'Transporter'
                                         ? Icons.local_shipping_outlined
                                         : _role == 'Industry'
                                         ? Icons.factory_outlined
@@ -568,8 +590,10 @@ class _ProfilePageState extends State<ProfilePage> {
                         controller: _phone,
                         enabled: !_locked,
                         keyboardType: TextInputType.phone,
-                        decoration: const InputDecoration(
-                          labelText: 'Phone number (optional)',
+                        decoration: InputDecoration(
+                          labelText: _role == 'Transporter'
+                              ? 'Contact phone'
+                              : 'Phone number (optional)',
                           hintText: '+91 98XXXXXXXX',
                         ),
                       ),
@@ -583,6 +607,19 @@ class _ProfilePageState extends State<ProfilePage> {
                           hintText: 'Preferred pickup times or material focus',
                         ),
                       ),
+                      if (_role == 'Transporter')
+                        AbsorbPointer(
+                          absorbing: _locked,
+                          child: Form(
+                            key: fleetForm,
+                            child: _fleetFields(fleet),
+                          ),
+                        ),
+                      if (_role == 'Industry')
+                        Padding(
+                          padding: const EdgeInsets.only(top: 14),
+                          child: _preference(fleet),
+                        ),
                       if (_role == 'Collector') ...[
                         const SizedBox(height: 16),
                         Text(
@@ -731,6 +768,15 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Widget _buildRoleSummaryCard(BuildContext context) {
+    if (_role == 'Transporter') {
+      return const ListTile(
+        leading: Icon(Icons.local_shipping_outlined),
+        title: Text('Transporter'),
+        subtitle: Text(
+          'Review job offers under Opportunities and completed revenue under Earnings.',
+        ),
+      );
+    }
     final uid = _u['id'];
     final listings = (_state['listings'] as List? ?? const [])
         .whereType<Map>()
