@@ -829,6 +829,12 @@ class _ExchangeState extends State<Exchange> {
     final suggested = <String, String>{};
     String? cachedImage;
     List<J>? cachedItems;
+    J? currentScanItem = scanDraft;
+    String? activeInsightKey;
+    bool loadingInsight = false;
+    String insightError = '';
+    final insightCache = <String, J>{};
+    String? previewB64 = draftBytes == null ? null : base64Encode(draftBytes);
     String sellingUnit = 'kg';
     bool unitEdited = false;
     void applyItem(J item) {
@@ -930,11 +936,15 @@ class _ExchangeState extends State<Exchange> {
             }
             if (!unitEdited) sellingUnit = 'kg';
             previewBytes = rawBytes;
+            previewB64 = bytes;
             extraPhotos.clear();
             uploadedImage = null;
             scanQueue.clear();
             msg = '';
             uploadedImageIds.clear();
+            currentScanItem = null;
+            activeInsightKey = null;
+            insightError = '';
           } else if (extraPhotos.length < 2) {
             extraPhotos.add(rawBytes);
           }
@@ -1060,6 +1070,7 @@ class _ExchangeState extends State<Exchange> {
           if (ok != true || !ctx.mounted) return;
         }
         final picks = selected.map((i) => items[i]).toList();
+        currentScanItem = picks.first;
         applyItem(picks.first);
         scanQueue
           ..clear()
@@ -1072,6 +1083,75 @@ class _ExchangeState extends State<Exchange> {
         msg = 'Could not classify this photo. Select the material manually.';
       } finally {
         if (ctx.mounted) refresh(() => scanning = false);
+      }
+    }
+
+    const insightChips = <(String, String)>[
+      ('what_is_this', 'What is this?'),
+      ('what_can_i_do', 'What can I do with it?'),
+      ('who_can_use', 'Who can use this?'),
+      ('how_to_prepare', 'How should I prepare it?'),
+      ('is_valuable', 'Is it valuable?'),
+      ('is_safe', 'Is it safe to handle?'),
+      ('what_next', 'What should I do next?'),
+    ];
+
+    String insightCacheKey(String qKey) {
+      final imgSig = uploadedImageIds.isNotEmpty
+          ? uploadedImageIds.join(',')
+          : (previewB64?.hashCode.toString() ?? 'none');
+      return '$imgSig:$qKey:$mat';
+    }
+
+    Future<void> askInsight(
+      BuildContext ctx,
+      StateSetter refresh,
+      String qKey,
+    ) async {
+      if (loadingInsight || previewBytes == null) return;
+      final key = insightCacheKey(qKey);
+      if (insightCache.containsKey(key)) {
+        refresh(() {
+          activeInsightKey = qKey;
+          insightError = '';
+        });
+        return;
+      }
+      refresh(() {
+        loadingInsight = true;
+        activeInsightKey = qKey;
+        insightError = '';
+      });
+      try {
+        final analysis = <String, dynamic>{
+          ...?currentScanItem,
+          'materialCategory': mat,
+          if (listingTitle.text.trim().isNotEmpty)
+            'listingTitle': listingTitle.text.trim(),
+          if (desc.text.trim().isNotEmpty) 'description': desc.text.trim(),
+          'recommendedUnit': sellingUnit,
+        };
+        final res = await send('imageInsight', {
+          'questionKey': qKey,
+          if (uploadedImageIds.isNotEmpty)
+            'imageIds': uploadedImageIds
+          else
+            'image': ?previewB64,
+          'analysis': analysis,
+        });
+        if (!ctx.mounted) return;
+        refresh(() {
+          insightCache[key] = res;
+          insightError = '';
+        });
+      } on FormatException catch (e) {
+        if (ctx.mounted) refresh(() => insightError = e.message);
+      } catch (_) {
+        if (ctx.mounted) {
+          refresh(() => insightError = 'AI insights unavailable right now.');
+        }
+      } finally {
+        if (ctx.mounted) refresh(() => loadingInsight = false);
       }
     }
 
@@ -1188,6 +1268,7 @@ class _ExchangeState extends State<Exchange> {
                                 ? null
                                 : () => refresh(() {
                                     previewBytes = null;
+                                    previewB64 = null;
                                     extraPhotos.clear();
                                     uploadedImage = null;
                                     scanQueue.clear();
@@ -1195,6 +1276,9 @@ class _ExchangeState extends State<Exchange> {
                                     uploadedImageIds.clear();
                                     cachedImage = null;
                                     cachedItems = null;
+                                    currentScanItem = null;
+                                    activeInsightKey = null;
+                                    insightError = '';
                                   }),
                           ),
                         ],
@@ -1253,6 +1337,200 @@ class _ExchangeState extends State<Exchange> {
                         'Photo not saved. Replace it to retry, or publish without a photo.',
                         style: TextStyle(color: context.caution),
                       ),
+                    if (previewBytes != null && !scanning) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: context.soft,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: context.palette.outlineVariant,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.auto_awesome_outlined,
+                                  size: 18,
+                                  color: context.accent,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    'AI Image Insights',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color: context.accent,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              currentScanItem != null
+                                  ? '${currentScanItem!['listingTitle'] ?? mat} · ${currentScanItem!['materialCategory'] ?? mat}${currentScanItem!['visibleCondition'] != null ? ' · ${currentScanItem!['visibleCondition']}' : ''}'
+                                  : 'Photo attached · Select a question below to inspect this material.',
+                              style: Theme.of(ctx).textTheme.bodySmall,
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final (qKey, qLabel) in insightChips)
+                                  ChoiceChip(
+                                    label: Text(qLabel),
+                                    selected: activeInsightKey == qKey,
+                                    onSelected: loadingInsight
+                                        ? null
+                                        : (_) => askInsight(ctx, refresh, qKey),
+                                  ),
+                              ],
+                            ),
+                            if (loadingInsight) ...[
+                              const SizedBox(height: 10),
+                              const LinearProgressIndicator(),
+                            ],
+                            if (insightError.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                insightError,
+                                style: TextStyle(color: context.caution),
+                              ),
+                            ],
+                            if (!loadingInsight &&
+                                activeInsightKey != null &&
+                                insightCache[insightCacheKey(
+                                      activeInsightKey!,
+                                    )] !=
+                                    null) ...[
+                              const SizedBox(height: 10),
+                              Builder(
+                                builder: (_) {
+                                  final ans =
+                                      insightCache[insightCacheKey(
+                                        activeInsightKey!,
+                                      )]!;
+                                  final bullets =
+                                      (ans['bullets'] as List? ?? const [])
+                                          .whereType<String>()
+                                          .toList();
+                                  final caution = ans['caution'] as String?;
+                                  final actions =
+                                      (ans['recommendedActions'] as List? ??
+                                              const [])
+                                          .whereType<String>()
+                                          .toList();
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${ans['summary'] ?? ''}',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      for (final b in bullets)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 4,
+                                          ),
+                                          child: Text('• $b'),
+                                        ),
+                                      if (caution != null &&
+                                          caution.trim().isNotEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 6,
+                                          ),
+                                          child: Text(
+                                            'Caution: $caution',
+                                            style: TextStyle(
+                                              color: context.caution,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                      const SizedBox(height: 8),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 6,
+                                        children: [
+                                          if (actions.contains(
+                                            'create_listing',
+                                          ))
+                                            OutlinedButton.icon(
+                                              icon: const Icon(
+                                                Icons.edit_note_outlined,
+                                                size: 16,
+                                              ),
+                                              label: const Text(
+                                                'Create Listing',
+                                              ),
+                                              onPressed: () => refresh(() {
+                                                purpose = 'Sell';
+                                              }),
+                                            ),
+                                          if (actions.contains('find_buyers'))
+                                            OutlinedButton.icon(
+                                              icon: const Icon(
+                                                Icons.storefront_outlined,
+                                                size: 16,
+                                              ),
+                                              label: const Text('Find Buyers'),
+                                              onPressed: () {
+                                                Navigator.pop(ctx);
+                                                shell.currentState?.select(1);
+                                              },
+                                            ),
+                                          if (actions.contains(
+                                            'find_collectors',
+                                          ))
+                                            OutlinedButton.icon(
+                                              icon: const Icon(
+                                                Icons.recycling_outlined,
+                                                size: 16,
+                                              ),
+                                              label: const Text(
+                                                'Find Collectors',
+                                              ),
+                                              onPressed: () => refresh(() {
+                                                deliveryTerms.mode =
+                                                    'Buyer pickup';
+                                              }),
+                                            ),
+                                          if (actions.contains(
+                                            'arrange_transport',
+                                          ))
+                                            OutlinedButton.icon(
+                                              icon: const Icon(
+                                                Icons.local_shipping_outlined,
+                                                size: 16,
+                                              ),
+                                              label: const Text(
+                                                'Arrange Transport',
+                                              ),
+                                              onPressed: () => refresh(() {
+                                                deliveryTerms.mode = 'ReLoop';
+                                              }),
+                                            ),
+                                        ],
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                   ],
                   if (!trip)

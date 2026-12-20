@@ -194,6 +194,32 @@ Future<String> exchangeMarket(
       return jsonEncode(await uploadImageFinish(p));
     }
     if (action == 'scan') return jsonEncode(await scan(p, localKey));
+    if (action == 'imageInsight') {
+      J? marketContext;
+      final mat = p['analysis'] is J
+          ? (p['analysis']['materialCategory'] ?? '').toString().trim()
+          : '';
+      if (mat.isNotEmpty && scanCategories.contains(mat)) {
+        try {
+          final rowsActive =
+              (await pool.execute(
+                'SELECT enabled FROM public.rl_control WHERE id=1',
+              )).first.first ==
+              true;
+          if (rowsActive) {
+            marketContext = await _marketRows('priceGuide', {
+              'token': p['token'],
+              'material': mat,
+              if (p['analysis']?['recommendedUnit'] != null)
+                'unit': p['analysis']['recommendedUnit'],
+            });
+          }
+        } catch (_) {}
+      }
+      return jsonEncode(
+        await imageInsightRequest(p, localKey, marketContext: marketContext),
+      );
+    }
     final rowsActive =
         (await pool.execute(
           'SELECT enabled FROM public.rl_control WHERE id=1',

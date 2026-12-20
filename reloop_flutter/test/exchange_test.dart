@@ -414,6 +414,155 @@ void main() {
     expect(calls.last.$1, 'replay');
     expect(calls.last.$2['demo'], true);
   });
+  testWidgets(
+    'AI Image Insights shows controlled question chips and caches answers',
+    (t) async {
+      var insightCalls = 0;
+      final pngBytes = Uint8List.fromList([
+        137,
+        80,
+        78,
+        71,
+        13,
+        10,
+        26,
+        10,
+        0,
+        0,
+        0,
+        13,
+        73,
+        72,
+        68,
+        82,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        8,
+        6,
+        0,
+        0,
+        0,
+        31,
+        21,
+        196,
+        137,
+        0,
+        0,
+        0,
+        13,
+        73,
+        68,
+        65,
+        84,
+        120,
+        156,
+        99,
+        248,
+        207,
+        192,
+        80,
+        15,
+        0,
+        4,
+        133,
+        1,
+        128,
+        132,
+        169,
+        140,
+        33,
+        0,
+        0,
+        0,
+        0,
+        73,
+        69,
+        78,
+        68,
+        174,
+        66,
+        96,
+        130,
+      ]);
+      await t.pumpWidget(
+        MaterialApp(
+          theme: loopTheme(),
+          home: Exchange(
+            pickPhoto: (_) async => XFile.fromData(
+              pngBytes,
+              mimeType: 'image/png',
+              name: 'pet.png',
+            ),
+            exchange: (a, p) async {
+              if (a == 'login') return {'token': 'test'};
+              if (a == 'uploadImage') return {'imageId': 77, 'image': 'db:77'};
+              if (a == 'scan') {
+                return {
+                  'items': [
+                    {
+                      'materialCategory': 'Plastics',
+                      'listingTitle': 'Clear PET bottles',
+                      'visibleCondition': 'Clean and dry',
+                      'recommendedUnit': 'kg',
+                    },
+                  ],
+                  'source': 'Groq',
+                };
+              }
+              if (a == 'imageInsight') {
+                insightCalls++;
+                return {
+                  'questionKey': p['questionKey'],
+                  'question': 'What is this?',
+                  'summary': 'Clear PET beverage bottles ready for recycling.',
+                  'bullets': ['Keep caps separated if requested by buyer.'],
+                  'recommendedActions': ['create_listing', 'find_buyers'],
+                };
+              }
+              return {
+                'user': {
+                  'id': 1,
+                  'role': 'Household',
+                  'name': 'Home',
+                  'location': 'Hyderabad',
+                },
+                'supplies': [],
+                'demands': [],
+                'trips': [],
+                'offers': [],
+                'orders': [],
+                'hubs': [],
+                'freight': [],
+                'recurringProfiles': [],
+                'partnerships': [],
+              };
+            },
+          ),
+        ),
+      );
+      await tapLabel(t, 'Sign in');
+      await tapLabel(t, 'Identify item');
+      await tapLabel(t, 'Scan a photo');
+      expect(find.text('AI Image Insights'), findsOneWidget);
+      expect(find.text('What is this?'), findsOneWidget);
+      expect(find.text('Is it valuable?'), findsOneWidget);
+      await tapLabel(t, 'What is this?');
+      expect(
+        find.text('Clear PET beverage bottles ready for recycling.'),
+        findsOneWidget,
+      );
+      expect(insightCalls, 1);
+      await tapLabel(t, 'What is this?');
+      expect(insightCalls, 1);
+      await tapLabel(t, 'Cancel');
+    },
+  );
 }
 
 Future<void> tapLabel(WidgetTester t, String label) async {

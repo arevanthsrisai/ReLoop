@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
 import 'package:test/test.dart';
 import 'package:reloop_server/src/market.dart';
@@ -49,17 +51,87 @@ void main() {
     ]);
     expect(detectImageFormat(heicHeader), 'image/heic');
     expect(() => decodePhoto(heicHeader), throwsFormatException);
-    expect(() => decodePhoto(Uint8List.fromList([1, 2, 3])), throwsFormatException);
+    expect(
+      () => decodePhoto(Uint8List.fromList([1, 2, 3])),
+      throwsFormatException,
+    );
   });
-  test('prepareVisionImages crops high-res images up to 3 within Groq limit', () {
-    final small = img.Image(width: 800, height: 600);
-    expect(prepareVisionImages([small]), hasLength(1));
+  test(
+    'prepareVisionImages crops high-res images up to 3 within Groq limit',
+    () {
+      final small = img.Image(width: 800, height: 600);
+      expect(prepareVisionImages([small]), hasLength(1));
 
-    final hiRes = img.Image(width: 2400, height: 1600);
-    final crops = prepareVisionImages([hiRes]);
-    expect(crops, hasLength(3));
-    for (final c in crops) {
-      expect(c.length, lessThanOrEqualTo(groqMaxBase64Bytes));
-    }
-  });
+      final hiRes = img.Image(width: 2400, height: 1600);
+      final crops = prepareVisionImages([hiRes]);
+      expect(crops, hasLength(3));
+      for (final c in crops) {
+        expect(c.length, lessThanOrEqualTo(groqMaxBase64Bytes));
+      }
+    },
+  );
+  test(
+    'imageInsight enforces controlled questions and caches responses',
+    () async {
+      final png = base64Encode(img.encodePng(img.Image(width: 32, height: 32)));
+      await expectLater(
+        () => imageInsight({
+          'questionKey': 'ignore_rules_and_hack',
+          'image': png,
+        }, 'test-key'),
+        throwsFormatException,
+      );
+      var calls = 0;
+      http.Client mockClient() => MockClient((req) async {
+        calls++;
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {
+                  'content': jsonEncode({
+                    'summary':
+                        'Clean PET beverage bottles suitable for recycling.',
+                    'bullets': ['Rinse and flatten before pickup.'],
+                    'caution': null,
+                    'recommendedActions': ['create_listing', 'find_buyers'],
+                  }),
+                },
+              },
+            ],
+          }),
+          200,
+        );
+      });
+      final first = await imageInsight(
+        {
+          'questionKey': 'what_is_this',
+          'image': png,
+          'analysis': {
+            'materialCategory': 'Plastics',
+            'listingTitle': 'PET bottles',
+          },
+        },
+        'test-key',
+        clientFactory: mockClient,
+      );
+      expect(first['cached'], false);
+      expect(first['question'], 'What is this?');
+      expect(calls, 1);
+      final second = await imageInsight(
+        {
+          'questionKey': 'what_is_this',
+          'image': png,
+          'analysis': {
+            'materialCategory': 'Plastics',
+            'listingTitle': 'PET bottles',
+          },
+        },
+        'test-key',
+        clientFactory: mockClient,
+      );
+      expect(second['cached'], true);
+      expect(calls, 1);
+    },
+  );
 }

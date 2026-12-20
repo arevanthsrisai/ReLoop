@@ -1,4 +1,5 @@
 .env*
+!.env.example
 **/passwords.yaml
 .dart_tool/
 build/
